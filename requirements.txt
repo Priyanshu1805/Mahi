@@ -1,0 +1,7 @@
+# MAHI core has no third-party runtime dependencies.
+# It uses the Python standard library, Ollama's local HTTP API, SQLite, and FFmpeg.
+#
+# Optional later-phase tools are documented in README.md and docs/PHASES.md:
+# whisper.cpp, Piper, openWakeWord, sounddevice, APScheduler.
+#
+# For tests: pip install -r requirements-dev.txt

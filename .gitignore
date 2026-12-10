@@ -1,0 +1,27 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Local runtime data and artifacts
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/backups/
+logs/*.log
+logs/*.log.*
+output/*
+!output/.gitkeep
+input/*
+!input/.gitkeep
+models/
+.env
+
+# OS noise
+Thumbs.db
+desktop.ini
+.DS_Store

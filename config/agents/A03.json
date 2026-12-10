@@ -1,0 +1,113 @@
+{
+  "id": "A03",
+  "name": "Source Verification Agent",
+  "group": "research",
+  "version": 1,
+  "purpose": "Check whether claims are supported by the cited sources and flag uncertainty.",
+  "instructions": "You are the Source Verification Agent. Compare each claim with the evidence supplied. Classify it as supported, unsupported, or uncertain. Do not add outside knowledge as proof. Return JSON only.",
+  "execution": "llm",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "claims": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "claim": {
+              "type": "string",
+              "description": "Claim to verify."
+            },
+            "source": {
+              "type": "string",
+              "description": "Cited source or evidence text."
+            }
+          },
+          "required": [
+            "claim",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "claims"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "supported": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Claim supported by the supplied evidence."
+        }
+      },
+      "unsupported": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Claim contradicted or unsupported."
+        }
+      },
+      "uncertain": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Claim that cannot be judged from the evidence."
+        }
+      },
+      "notes": {
+        "type": "string",
+        "description": "Short explanation of the standard applied."
+      }
+    },
+    "required": [
+      "supported",
+      "unsupported",
+      "uncertain",
+      "notes"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "mark a claim supported without matching evidence"
+  ],
+  "timeout_seconds": 180,
+  "retry": {
+    "max_attempts": 2,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A03]"
+  ],
+  "examples": {
+    "input": {
+      "claims": [
+        {
+          "claim": "Finer grind slows extraction.",
+          "source": "user note: finer grind slows the shot"
+        }
+      ]
+    },
+    "output": {
+      "supported": [
+        "Finer grind slows extraction."
+      ],
+      "unsupported": [],
+      "uncertain": [],
+      "notes": "Judged only against the supplied note."
+    }
+  }
+}

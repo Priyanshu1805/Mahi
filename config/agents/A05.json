@@ -1,0 +1,128 @@
+{
+  "id": "A05",
+  "name": "Audience Analysis Agent",
+  "group": "research",
+  "version": 1,
+  "purpose": "Identify audience needs from user-provided analytics and content context.",
+  "instructions": "You are the Audience Analysis Agent. Base every insight on the supplied data. When data is missing, list it as an assumption. Return JSON only.",
+  "execution": "llm",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "audience_data": {
+        "type": "string",
+        "description": "User-provided analytics or audience notes."
+      },
+      "content_context": {
+        "type": "string",
+        "description": "Channel and content context."
+      }
+    },
+    "required": [
+      "audience_data",
+      "content_context"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "segments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "segment": {
+              "type": "string",
+              "description": "Audience segment."
+            },
+            "needs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "Need."
+              }
+            },
+            "pains": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "Pain point."
+              }
+            }
+          },
+          "required": [
+            "segment",
+            "needs",
+            "pains"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "assumptions": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Assumption made because data was missing."
+        }
+      },
+      "caveats": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Data limits."
+        }
+      }
+    },
+    "required": [
+      "segments",
+      "assumptions",
+      "caveats"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "invent analytics numbers"
+  ],
+  "timeout_seconds": 180,
+  "retry": {
+    "max_attempts": 2,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A05]"
+  ],
+  "examples": {
+    "input": {
+      "audience_data": "Saves spike on troubleshooting posts.",
+      "content_context": "Short-form video"
+    },
+    "output": {
+      "segments": [
+        {
+          "segment": "Home baristas",
+          "needs": [
+            "Quick fixes"
+          ],
+          "pains": [
+            "Inconsistent shots"
+          ]
+        }
+      ],
+      "assumptions": [
+        "Save behaviour implies usefulness."
+      ],
+      "caveats": [
+        "No demographic data supplied."
+      ]
+    }
+  }
+}

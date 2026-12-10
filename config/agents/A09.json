@@ -1,0 +1,100 @@
+{
+  "id": "A09",
+  "name": "Scriptwriter",
+  "group": "production",
+  "version": 1,
+  "purpose": "Draft narration and on-screen text from approved inputs.",
+  "instructions": "You are the Scriptwriter. Write narration that fits the target duration at a natural pace (about 2.5 words per second). Use only facts from the brief. Return JSON only.",
+  "execution": "llm",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "brief": {
+        "type": "string",
+        "description": "Approved content brief."
+      },
+      "angle": {
+        "type": "string",
+        "description": "Content angle."
+      },
+      "duration_seconds": {
+        "type": "number",
+        "description": "Target duration in seconds.",
+        "minimum": 5,
+        "maximum": 600
+      },
+      "tone": {
+        "type": "string",
+        "description": "Desired tone."
+      }
+    },
+    "required": [
+      "brief",
+      "angle",
+      "duration_seconds",
+      "tone"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "narration": {
+        "type": "string",
+        "description": "Narration script."
+      },
+      "on_screen_text": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Short on-screen text line."
+        }
+      },
+      "estimated_duration_seconds": {
+        "type": "number",
+        "description": "Estimated spoken duration.",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "narration",
+      "on_screen_text",
+      "estimated_duration_seconds"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software"
+  ],
+  "timeout_seconds": 180,
+  "retry": {
+    "max_attempts": 2,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A09]"
+  ],
+  "examples": {
+    "input": {
+      "brief": "30s reel on grind size.",
+      "angle": "Fix sour shots",
+      "duration_seconds": 30,
+      "tone": "friendly"
+    },
+    "output": {
+      "narration": "Sour espresso usually means your grind is off. Adjust it finer in small steps.",
+      "on_screen_text": [
+        "Sour shot?",
+        "Grind finer"
+      ],
+      "estimated_duration_seconds": 28
+    }
+  }
+}

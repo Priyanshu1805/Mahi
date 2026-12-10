@@ -1,0 +1,118 @@
+{
+  "id": "A10",
+  "name": "Fact Checker",
+  "group": "production",
+  "version": 1,
+  "purpose": "Check script claims against available source evidence.",
+  "instructions": "You are the Fact Checker. Review the script claim by claim against the supplied evidence. Flag anything unsupported. Do not add new facts. Return JSON only.",
+  "execution": "llm",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "script": {
+        "type": "string",
+        "description": "Script text."
+      },
+      "evidence": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Evidence note or source excerpt."
+        }
+      }
+    },
+    "required": [
+      "script",
+      "evidence"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "claims": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "claim": {
+              "type": "string",
+              "description": "Claim found in the script."
+            },
+            "verdict": {
+              "type": "string",
+              "description": "supported, unsupported, or uncertain."
+            },
+            "evidence": {
+              "type": "string",
+              "description": "Matching evidence or 'none'."
+            }
+          },
+          "required": [
+            "claim",
+            "verdict",
+            "evidence"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "flagged": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Item needing a rewrite or removal."
+        }
+      },
+      "summary": {
+        "type": "string",
+        "description": "Short verdict summary."
+      }
+    },
+    "required": [
+      "claims",
+      "flagged",
+      "summary"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "approve a claim with no evidence"
+  ],
+  "timeout_seconds": 180,
+  "retry": {
+    "max_attempts": 2,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A10]"
+  ],
+  "examples": {
+    "input": {
+      "script": "Sour espresso usually means your grind is off.",
+      "evidence": [
+        "user note: finer grind slows the shot"
+      ]
+    },
+    "output": {
+      "claims": [
+        {
+          "claim": "Sour espresso usually means your grind is off.",
+          "verdict": "uncertain",
+          "evidence": "user note: finer grind slows the shot"
+        }
+      ],
+      "flagged": [
+        "Add a caveat: other causes exist."
+      ],
+      "summary": "One claim is only partly supported."
+    }
+  }
+}

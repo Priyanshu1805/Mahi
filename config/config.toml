@@ -1,0 +1,36 @@
+# MAHI AI configuration — zero-budget, local-first defaults.
+# All values are optional; the shipped defaults work on the target machine.
+
+[app]
+low_memory = true
+
+[paths]
+input = "input"
+output = "output"
+data = "data"
+logs = "logs"
+database = "data/mahi.db"
+
+[llm]
+# Ollama must already be running locally: https://ollama.com/download/windows
+base_url = "http://127.0.0.1:11434"
+model = "qwen2.5:3b"
+timeout_seconds = 120
+retries = 1
+context_length = 4096
+max_concurrent_requests = 1
+keep_alive = "5m"
+
+[video]
+# vertical_720 is the fast default for an 8 GB machine; vertical_1080 is optional.
+profile = "vertical_720"
+ffmpeg = ""
+ffprobe = ""
+render_timeout_seconds = 1800
+crf = 23
+preset = "veryfast"
+
+[safety]
+require_publish_approval = true
+# Extra folders MAHI may read/write. Keep this empty unless you need it.
+extra_allowed_paths = []

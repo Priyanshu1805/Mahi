@@ -1,0 +1,106 @@
+{
+  "id": "A20",
+  "name": "Analytics & Learning Agent",
+  "group": "learning",
+  "version": 1,
+  "purpose": "Summarise metrics supplied by the user and suggest experiments without fabricating metrics.",
+  "instructions": "You are the Analytics & Learning Agent. Use only the metrics supplied. If a metric is missing, say so. Never invent numbers or results. Return JSON only.",
+  "execution": "llm",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "metrics": {
+        "type": "string",
+        "description": "User-supplied metrics, e.g. CSV text or notes."
+      },
+      "experiment_history": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Previously tried experiment."
+        }
+      }
+    },
+    "required": [
+      "metrics",
+      "experiment_history"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "summary": {
+        "type": "string",
+        "description": "Summary of supplied metrics."
+      },
+      "insights": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Insight grounded in the supplied numbers."
+        }
+      },
+      "next_experiments": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Suggested experiment."
+        }
+      },
+      "data_quality_notes": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Missing or unclear data."
+        }
+      }
+    },
+    "required": [
+      "summary",
+      "insights",
+      "next_experiments",
+      "data_quality_notes"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "invent metrics or results"
+  ],
+  "timeout_seconds": 180,
+  "retry": {
+    "max_attempts": 2,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A20]"
+  ],
+  "examples": {
+    "input": {
+      "metrics": "views: 1200, saves: 45",
+      "experiment_history": [
+        "Hook A"
+      ]
+    },
+    "output": {
+      "summary": "1200 views and 45 saves were supplied.",
+      "insights": [
+        "Saves are about 3.75% of views."
+      ],
+      "next_experiments": [
+        "Test a question hook"
+      ],
+      "data_quality_notes": [
+        "No retention data supplied."
+      ]
+    }
+  }
+}
