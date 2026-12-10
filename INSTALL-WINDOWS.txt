@@ -1,0 +1,86 @@
+MAHI AI — install on this laptop (Windows, C: drive only)
+============================================================
+
+You do not need a D: drive. Everything lives in one folder:
+
+    C:\Users\Priyanshu\Desktop\Mahi
+
+STEP 0 — Put the files in place
+-------------------------------
+Extract Mahi.zip so that this file ends up here:
+
+    C:\Users\Priyanshu\Desktop\Mahi\INSTALL-WINDOWS.txt
+
+In Explorer: right-click Mahi.zip -> Extract All -> type
+C:\Users\Priyanshu\Desktop\Mahi -> Extract.
+
+STEP 1 — Python 3.12
+--------------------
+Install from https://www.python.org/downloads/windows/
+Tick "Add python.exe to PATH" during setup.
+Check in a new PowerShell window:
+
+    py -3.12 --version
+
+STEP 2 — FFmpeg
+---------------
+In PowerShell:
+
+    winget install --id Gyan.FFmpeg -e
+
+Close and reopen PowerShell, then check:
+
+    ffmpeg -version
+
+STEP 3 — Ollama and a small model
+---------------------------------
+Install Ollama from https://ollama.com/download/windows
+Then, in PowerShell:
+
+    ollama pull qwen2.5:3b
+
+STEP 4 — Install MAHI
+---------------------
+In PowerShell:
+
+    cd C:\Users\Priyanshu\Desktop\Mahi
+    py -3.12 -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    python -m pip install -e .
+    mahi doctor
+
+Every line should say [ok] except optional voice, which is expected to be missing.
+If PowerShell blocks the activate script, run once:
+
+    Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+
+STEP 5 — First task
+-------------------
+Put a video in the input folder, then:
+
+    mahi ask "Explain what you can do"
+    mahi video probe input\yourclip.mp4
+    mahi task "Create a 30 second reel about grind size" --footage input\yourclip.mp4 --sources notes.txt
+    mahi task status <TASK_ID>
+    mahi task approve <TASK_ID>
+
+Without --yes, MAHI shows the plan and asks before using the model or rendering.
+
+WHAT IS NOT INCLUDED
+--------------------
+- Voice control (optional later phase): mahi voice status only reports readiness.
+- Live web browsing: research uses only the notes you supply.
+- Generative video: MAHI edits your footage, it does not create footage.
+- Social publishing: approval builds a manual-upload package; nothing is uploaded.
+
+MORE HELP
+---------
+README.md          full command reference and troubleshooting
+PROJECT_AUDIT.md   environment audit and honest phase status
+docs\PHASES.md     what was tested, what was not
+docs\SECURITY.md   safety model
+
+Run the tests any time:
+
+    python -m pip install -r requirements-dev.txt
+    python -m pytest

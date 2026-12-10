@@ -43,8 +43,12 @@ not actually happen.
 
 ## Install on Windows
 
+No `D:` drive is required. The examples use `C:\Users\<you>\Desktop\Mahi`; any folder
+you can write to works. On this machine the intended path is
+`C:\Users\Priyanshu\Desktop\Mahi`.
+
 ```powershell
-cd D:\Ai_Agent\Mahi
+cd C:\Users\Priyanshu\Desktop\Mahi
 
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1

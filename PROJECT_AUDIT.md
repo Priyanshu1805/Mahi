@@ -23,9 +23,10 @@ in the README.
 
 | Item | Result |
 |---|---|
-| Target folder named in the spec | `D:\Ai_Agent\Mahi` |
+| Target folder named in the spec | `D:\Ai_Agent\Mahi` (an example path) |
+| Actual target machine | Windows laptop with only `C:`; install at `C:\Users\Priyanshu\Desktop\Mahi` |
 | Folder used for this build | `/workspace/project` (the provided workspace) |
-| Was `D:\Ai_Agent\Mahi` reachable? | No. This is a Linux container; no Windows drive is mounted. |
+| Was the target folder reachable? | No. This is a Linux container; no Windows drive is mounted. |
 | Files present before the build | `MAHI_AI_Zero_Budget_Local_First_Build_Specification.pdf` only |
 | Existing application code | None |
 | Reusable modules | None |
@@ -45,12 +46,12 @@ was copied to a timestamped backup before any source file was written.
 - SHA-256 of the PDF: `d580ebe02c0f8c30…` (full value in the manifest).
 - `data/backups/` is git-ignored so backups never enter version control.
 
-If the real `D:\Ai_Agent\Mahi` folder exists on the target PC, run this before copying
-MAHI into it:
+If a MAHI folder already exists on the target PC, back it up before extracting this
+build over it:
 
 ```powershell
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-Copy-Item -Recurse "D:\Ai_Agent\Mahi" "D:\Ai_Agent\Mahi-backup-$stamp"
+Copy-Item -Recurse "C:\Users\Priyanshu\Desktop\Mahi" "C:\Users\Priyanshu\Desktop\Mahi-backup-$stamp"
 ```
 
 ## 4. Environment report
