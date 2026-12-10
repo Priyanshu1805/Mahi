@@ -30,6 +30,28 @@ render_timeout_seconds = 1800
 crf = 23
 preset = "veryfast"
 
+[assets]
+# Free stock providers. Leave a key empty to disable that provider.
+# Keys can also come from PEXELS_API_KEY, PIXABAY_API_KEY, UNSPLASH_API_KEY.
+providers = ["pexels", "pixabay", "unsplash"]
+library_dir = "assets/library"
+cache_dir = "cache/assets"
+max_download_mb = 25
+per_page = 5
+downloads_per_task = 8
+pexels_api_key = ""
+pixabay_api_key = ""
+unsplash_api_key = ""
+
+[voice]
+tts_enabled = true
+piper_bin = ""
+piper_model = ""
+
+[factory]
+duration_seconds = 30
+max_scenes = 8
+
 [safety]
 require_publish_approval = true
 # Extra folders MAHI may read/write. Keep this empty unless you need it.

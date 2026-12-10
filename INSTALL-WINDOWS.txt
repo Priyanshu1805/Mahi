@@ -49,28 +49,66 @@ In PowerShell:
     python -m pip install -e .
     mahi doctor
 
-Every line should say [ok] except optional voice, which is expected to be missing.
+Every line should say [ok] except the optional assets/TTS lines, which may say [warn]
+until you add API keys or Piper. [FAIL] always needs attention.
 If PowerShell blocks the activate script, run once:
 
     Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
-STEP 5 — First task
+STEP 5 — First reel
 -------------------
-Put a video in the input folder, then:
+Story to a complete reel (no footage needed):
 
     mahi ask "Explain what you can do"
+    mahi factory "30 second reel about the future of AI jobs"
+    mahi task status <TASK_ID>
+    mahi task approve <TASK_ID>
+
+With your own footage:
+
     mahi video probe input\yourclip.mp4
     mahi task "Create a 30 second reel about grind size" --footage input\yourclip.mp4 --sources notes.txt
     mahi task status <TASK_ID>
     mahi task approve <TASK_ID>
 
 Without --yes, MAHI shows the plan and asks before using the model or rendering.
+The factory pauses for approval after rendering; approve exports the package.
+
+STEP 6 — Optional assets and voice
+----------------------------------
+Put your own images or clips in:
+
+    C:\Users\Priyanshu\Desktop\Mahi\assets\library
+
+MAHI matches them by filename. For free stock footage, set API keys in PowerShell:
+
+    $env:PEXELS_API_KEY = "..."
+    $env:PIXABAY_API_KEY = "..."
+    $env:UNSPLASH_API_KEY = "..."
+    mahi assets status
+    mahi assets search "espresso pouring"
+
+For voiceover, install Piper and a voice model, then set:
+
+    python -m pip install piper-tts
+    $env:MAHI_PIPER_BIN = "C:\path\to\piper.exe"
+    $env:MAHI_PIPER_MODEL = "C:\path\to\en_US-lessac-medium.onnx"
+
+Without Piper the reel is silent and captions are burned in.
+
+STEP 7 — Dashboard
+------------------
+    mahi dashboard --open
+
+The + New Reel button opens the form. The dashboard is a local page at
+http://127.0.0.1:8765; close the PowerShell window to stop it.
 
 WHAT IS NOT INCLUDED
 --------------------
-- Voice control (optional later phase): mahi voice status only reports readiness.
-- Live web browsing: research uses only the notes you supply.
-- Generative video: MAHI edits your footage, it does not create footage.
+- Wake word, continuous listening, and speech-to-text: not implemented.
+- Generative image/video models: text cards are local graphics, not AI images.
+- Desktop app: the dashboard is a local browser page, not a native desktop shell.
+- Live web browsing: the factory uses your story prompt; task mode uses your notes.
 - Social publishing: approval builds a manual-upload package; nothing is uploaded.
 
 MORE HELP

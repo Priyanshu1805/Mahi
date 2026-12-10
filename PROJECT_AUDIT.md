@@ -133,3 +133,48 @@ In this workspace, all of that is verified with real components except the Windo
 machine itself and a real Ollama install: the model endpoint is exercised over HTTP by a
 local test server, and the video path is exercised with real FFmpeg renders. The remaining
 gate is a `mahi doctor` run on the target PC.
+
+## 13. MAHI 2.0 upgrade (post-audit)
+
+A second PDF (`plus icon open nhi ho raha hai_compressed.pdf`) describes a
+story-to-reel "FRIDAY Content Factory". The filename mentions a plus icon, but the
+document itself contains no UI or plus-button requirement; it is a feature vision.
+
+Implemented in this upgrade:
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Story prompt to reel | Working | `mahi factory`; `app/workflows/factory_pipeline.py` |
+| Scene planner | Working | A11 plus deterministic duration normalisation |
+| Asset planner | Working | A12 scene descriptions, no invented URLs |
+| Local asset library | Working | `assets/library`; `tests/test_assets.py` |
+| Pexels / Pixabay / Unsplash | Working with free keys | Real local HTTP test server; no network in tests |
+| Asset ranking | Working | Deterministic keyword/orientation/duration score |
+| Text-card fallback | Working | FFmpeg colour card plus drawtext |
+| Scene rendering | Working | Image motion, video trim/loop, concat |
+| Piper voiceover | Working when installed | `tests/test_tts.py` with a real executable |
+| Captions and burn-in | Working | Script-based SRT, no transcription |
+| Factory approval and export | Working | Pause after render; package includes `attribution.txt` |
+| SEO metadata | Working | A17, deterministic fallback if the model fails |
+| Local browser dashboard | Working | `mahi dashboard`; `+ New Reel` opens a form and polls task steps |
+
+Still not implemented:
+
+- wake word, continuous listening, and speech-to-text;
+- generative image or video models (Flux, Stable Diffusion);
+- a separate desktop app (the dashboard is a local browser page);
+- automatic YouTube/Instagram publishing;
+- live web research.
+
+New risks:
+
+1. Free stock APIs still need an account, a key, and internet. Quotas and licenses can
+   change; `attribution.txt` records what was used but does not grant rights.
+2. Downloaded assets are cached under `cache/assets` and capped at 25 MB each and eight
+   downloads per task by default.
+3. Piper needs a separate `.onnx` voice model. Without it the reel is silent.
+4. Text cards need a font. Windows fonts are detected automatically; `MAHI_FONT_FILE`
+   overrides the choice.
+5. The factory is verified on Linux with FFmpeg 7.1.6. A real Windows render with the
+   target GPU and a pulled model is still the final gate.
+

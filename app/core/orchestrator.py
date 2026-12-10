@@ -12,6 +12,8 @@ from typing import Any
 
 from app.agents.registry import AgentRegistry
 from app.agents.runner import AgentRunner
+from app.assets.library import MEDIA_EXTENSIONS
+from app.assets.providers import provider_status
 from app.core.config import Settings
 from app.core.errors import (
     ApprovalRequired,
@@ -28,11 +30,13 @@ from app.memory.tasks import Task, TaskStatus, TaskStore
 from app.security.paths import PathGuard
 from app.video.ffmpeg import FFmpegEngine, discover_tools
 from app.voice.status import check_voice_stack
+from app.voice.tts import PiperTTS
 from app.workflows.content_pipeline import (
     ContentPipeline,
     PipelineOptions,
     PipelineOutcome,
 )
+from app.workflows.factory_pipeline import FactoryOptions, FactoryPipeline
 
 ASK_SYSTEM_PROMPT = (
     "You are MAHI, a local-first personal AI assistant for video production. "
@@ -88,6 +92,16 @@ class Orchestrator:
         self._engine = engine
         self._progress = progress or (lambda message: None)
         self.pipeline = ContentPipeline(
+            settings,
+            self.store,
+            self.runner,
+            self.guard,
+            engine=engine,
+            engine_factory=self.build_engine,
+            packager_factory=self.build_packager,
+            progress=self._progress,
+        )
+        self.factory = FactoryPipeline(
             settings,
             self.store,
             self.runner,
@@ -193,6 +207,43 @@ class Orchestrator:
         except OSError as exc:
             checks.append(Check("disk", "warn", f"Could not read disk usage: {exc}"))
 
+        providers = provider_status(self.settings)
+        enabled = [row["name"] for row in providers if row["enabled"]]
+        library = self.settings.asset_library_dir
+        library_count = (
+            len(
+                [
+                    path
+                    for path in library.rglob("*")
+                    if path.is_file() and path.suffix.lower() in MEDIA_EXTENSIONS
+                ]
+            )
+            if library and library.is_dir()
+            else 0
+        )
+        checks.append(
+            Check(
+                "assets",
+                "ok" if library is not None else "warn",
+                f"{len(enabled)} provider(s) enabled"
+                + (f" ({', '.join(enabled)})" if enabled else "")
+                + f", {library_count} local library file(s)",
+                ""
+                if enabled
+                else "Optional: set PEXELS_API_KEY, PIXABAY_API_KEY, or UNSPLASH_API_KEY; "
+                "MAHI also works with local files and text cards.",
+            )
+        )
+        tts = PiperTTS.from_settings(self.settings)
+        checks.append(
+            Check(
+                "tts",
+                "ok" if tts.available else "warn",
+                "Piper ready" if tts.available else "Piper not configured; reels are silent",
+                "" if tts.available else "Set MAHI_PIPER_BIN and MAHI_PIPER_MODEL to add voiceover.",
+            )
+        )
+
         checks.append(
             Check(
                 "resources",
@@ -268,6 +319,9 @@ class Orchestrator:
             "ffmpeg": ffmpeg_detail,
             "low_memory": self.settings.low_memory,
             "agents": len(self.registry),
+            "asset_providers": [
+                row["name"] for row in provider_status(self.settings) if row["enabled"]
+            ],
             "task_counts": counts,
             "recent_tasks": [
                 {
@@ -339,13 +393,19 @@ class Orchestrator:
         )
         return task
 
+    def _pipeline_for(self, task: Task) -> ContentPipeline | FactoryPipeline:
+        return self.factory if task.workflow == "factory" else self.pipeline
+
     def run_task(
-        self, task_id: str, options: PipelineOptions | None = None
+        self,
+        task_id: str,
+        options: PipelineOptions | FactoryOptions | None = None,
     ) -> PipelineOutcome:
-        return self.pipeline.run(task_id, options)
+        task = self.store.get_task(task_id)
+        return self._pipeline_for(task).run(task_id, options)
 
     def resume_task(self, task_id: str) -> PipelineOutcome:
-        return self.pipeline.resume(task_id)
+        return self._pipeline_for(self.store.get_task(task_id)).resume(task_id)
 
     def approve_task(self, task_id: str, note: str | None = None) -> PipelineOutcome:
         task = self.store.get_task(task_id)
@@ -360,7 +420,7 @@ class Orchestrator:
         self.store.decide_approval(task_id, "approved", note=note)
         get_logger("tasks").info("task %s approved by user", task_id, extra={"task_id": task_id})
         if task.status == TaskStatus.WAITING_FOR_APPROVAL:
-            return self.pipeline.resume(task_id)
+            return self._pipeline_for(task).resume(task_id)
         report = Path(task.output_dir or self.settings.output_dir / task_id) / "report.md"
         return PipelineOutcome(
             task=self.store.get_task(task_id),

@@ -17,6 +17,12 @@ from app.video.profiles import VideoProfile
 
 _RENDER_LOCK = threading.Lock()
 
+
+def escape_filter_path(path: str | Path) -> str:
+    """Escape a filesystem path for use inside an FFmpeg filter argument."""
+    text = str(path).replace("\\", "/")
+    return text.replace(":", r"\:").replace("'", r"\'")
+
 INSTALL_HINT = (
     "Install FFmpeg (Windows: 'winget install --id Gyan.FFmpeg -e') and reopen "
     "PowerShell so ffmpeg and ffprobe are on PATH."
@@ -50,7 +56,7 @@ def discover_tools(ffmpeg_hint: str = "", ffprobe_hint: str = "") -> ToolPaths:
     return ToolPaths(ffmpeg=ffmpeg, ffprobe=ffprobe)
 
 
-def parse_time(value: str | int | float | None) -> float | None:
+def parse_time(value: str | float | None) -> float | None:
     """Parse 'SS', 'MM:SS', 'HH:MM:SS[.mmm]' or seconds into float seconds."""
     if value is None:
         return None
@@ -76,7 +82,7 @@ def parse_time(value: str | int | float | None) -> float | None:
 
 
 def format_duration(seconds: float) -> str:
-    total_ms = int(round(seconds * 1000))
+    total_ms = round(seconds * 1000)
     hours, rem = divmod(total_ms, 3_600_000)
     minutes, rem = divmod(rem, 60_000)
     secs, ms = divmod(rem, 1000)

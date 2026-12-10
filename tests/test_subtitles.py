@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from app.core.errors import UsageError, VideoError
@@ -45,7 +47,7 @@ def test_cues_cover_duration_without_overlap() -> None:
     cues = build_cues("First line here. Second line follows. Third closes it.", 9.0)
     assert cues[0].start_s == 0.0
     assert cues[-1].end_s == 9.0
-    for previous, current in zip(cues, cues[1:], strict=False):
+    for previous, current in itertools.pairwise(cues):
         assert current.start_s >= previous.end_s
 
 

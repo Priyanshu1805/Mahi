@@ -151,3 +151,23 @@ Status: **partial** — Windows-specific and long-run soak tests remain.
 3. One full task with real user footage and a real model.
 4. PowerShell quoting of paths with spaces.
 5. `winget` FFmpeg installation and PATH refresh.
+
+## Phase 10 — MAHI 2.0 content factory
+
+Deliverable: story prompt to a complete reel, optional stock assets, optional local
+voiceover, captions, approval, and export.
+
+| Gate | Evidence |
+|---|---|
+| Story prompt produces a validated reel | `tests/test_factory.py::test_factory_renders_pauses_and_exports` |
+| Local library is preferred | `tests/test_assets.py::test_local_library_is_used_without_network` |
+| Providers work without network in tests | `tests/test_assets.py` real local HTTP server |
+| Missing assets fall back to text cards | `tests/test_factory.py::test_factory_uses_cards_when_no_asset_exists` |
+| Voiceover is real or honestly absent | `tests/test_tts.py`; silent path covered in factory tests |
+| Export includes attribution | Factory export test checks `attribution.txt` |
+| Approval still gates publishing | Factory pauses at step 11; export requires approval |
+| Dashboard plus button opens and starts a task | `tests/test_dashboard.py` |
+
+Status: **done for the core factory**. Wake word, STT, generative image models, and a
+native desktop shell remain future phases.
+

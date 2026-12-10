@@ -874,7 +874,7 @@ class ContentPipeline:
     def _remember(
         self, ctx: _Context, index: int, output: dict[str, Any], role_id: str | None
     ) -> None:
-        name = dict((number, name) for number, name, _ in STEPS).get(index, str(index))
+        name = {number: name for number, name, _ in STEPS}.get(index, str(index))
         content = _truncate(json.dumps(output, ensure_ascii=False, default=str), 1500)
         self.store.add_note(
             task_id=ctx.task.id,

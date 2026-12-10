@@ -23,6 +23,7 @@ def run_cli(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]
         cwd=PROJECT_ROOT,
         env=env,
         capture_output=True,
+        check=False,
         text=True,
         timeout=300,
     )
@@ -166,8 +167,61 @@ def test_full_task_lifecycle_through_cli(cli_home) -> None:
     assert logs.stdout.strip()
 
 
-def test_natural_language_command_autodetects_footage(cli_home) -> None:
+def test_factory_command_through_cli(cli_home) -> None:
     home, env = cli_home
+    created = run_cli(
+        env,
+        "factory",
+        "short reel about espresso",
+        "--yes",
+        "--duration",
+        "4",
+        "--no-voice",
+        "--no-remote",
+        "--json",
+    )
+    assert created.returncode == 0, created.stdout + created.stderr
+    outcome = json.loads(created.stdout)
+    task_id = outcome["task_id"]
+    assert outcome["status"] == "waiting_for_approval"
+    assert outcome["result"]["scene_count"] >= 1
+    assert (home / "output" / task_id / "draft.mp4").is_file()
+    assert (home / "output" / task_id / "attribution.txt").is_file()
+
+    approved = run_cli(env, "task", "approve", task_id, "--json")
+    assert approved.returncode == 0, approved.stderr
+    completed = json.loads(approved.stdout)
+    assert completed["status"] == "completed"
+    package = home / "output" / task_id / "package"
+    assert (package / "final.mp4").is_file()
+    assert (package / "attribution.txt").is_file()
+
+
+def test_assets_status_and_search_through_cli(cli_home) -> None:
+    _home, env = cli_home
+    status = run_cli(env, "assets", "status", "--json")
+    assert status.returncode == 0, status.stderr
+    payload = json.loads(status.stdout)
+    assert "providers" in payload
+    assert payload["library_files"] == 0
+
+    search = run_cli(env, "assets", "search", "espresso", "--local-only", "--json")
+    assert search.returncode == 0, search.stderr
+    assert json.loads(search.stdout) == []
+
+
+def test_factory_intent_requires_story_without_clip(tmp_path, monkeypatch) -> None:
+    from app.cli.main import _factory_intent
+
+    monkeypatch.setenv("MAHI_HOME", str(tmp_path))
+    (tmp_path / "input").mkdir()
+    assert _factory_intent("30 sec reel banao AI jobs ke future par") is True
+    (tmp_path / "input" / "clip.mp4").write_bytes(b"x")
+    assert _factory_intent("30 sec reel banao AI jobs ke future par") is False
+
+
+def test_natural_language_command_autodetects_footage(cli_home) -> None:
+    _home, env = cli_home
     result = run_cli(env, "create a reel from this folder", "--yes", "--json")
     assert result.returncode == 0, result.stdout + result.stderr
     payload = json.loads(result.stdout)

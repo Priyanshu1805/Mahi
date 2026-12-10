@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from app import __version__
+from app.assets.service import AssetService
 from app.core.config import Settings
 from app.core.errors import ApprovalRequired, MahiError, UsageError
 from app.core.logging_setup import setup_logging
@@ -23,6 +24,7 @@ from app.security.shell import confirm
 from app.video.profiles import profile_names
 from app.voice.status import check_voice_stack
 from app.workflows.content_pipeline import STEPS, PipelineOptions, PipelineOutcome
+from app.workflows.factory_pipeline import FACTORY_STEPS, FactoryOptions
 
 MEDIA_EXTENSIONS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".mpg", ".mpeg"}
 
@@ -41,6 +43,9 @@ COMMANDS = {
     "export",
     "analytics",
     "voice",
+    "factory",
+    "assets",
+    "dashboard",
     "version",
 }
 
@@ -156,6 +161,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  mahi ask \"Explain what you can do\"\n"
             "  mahi task \"Create a reel from input/clip.mp4\" --yes\n"
             "  mahi video vertical input/clip.mp4\n"
+            "  mahi factory \"30 second reel about AI jobs\"\n"
+            "  mahi assets status\n"
             "  mahi \"create a reel from this folder\""
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -188,6 +195,52 @@ def build_parser() -> argparse.ArgumentParser:
     task = sub.add_parser("task", help="Create and run a content task.")
     task.add_argument("request", help="What to produce.")
     _add_task_options(task)
+
+    factory = sub.add_parser(
+        "factory", help="Story prompt to a complete reel with assets, captions, and render."
+    )
+    factory.add_argument("story", nargs="+", help="Story or topic for the reel.")
+    factory.add_argument("--duration", type=float, default=None, help="Target seconds.")
+    factory.add_argument("--tone", default="energetic and clear")
+    factory.add_argument("--platform", default="instagram")
+    factory.add_argument("--profile", default=None, choices=profile_names())
+    factory.add_argument(
+        "--voice", action=argparse.BooleanOptionalAction, default=True, help="Use Piper TTS if installed."
+    )
+    factory.add_argument(
+        "--remote",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Allow free stock-asset providers when API keys are set.",
+    )
+    factory.add_argument(
+        "--burn-captions",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Burn captions into the video.",
+    )
+    factory.add_argument("--max-scenes", type=int, default=None)
+    factory.add_argument("--yes", action="store_true", help="Skip the confirmation prompt.")
+    factory.add_argument("--json", action="store_true")
+
+    assets = sub.add_parser("assets", help="Inspect the local library and free stock providers.")
+    assets.set_defaults(assets_command=None, json=False)
+    assets_sub = assets.add_subparsers(dest="assets_command")
+    assets_status = assets_sub.add_parser("status", help="Show provider keys, library, and cache.")
+    assets_status.add_argument("--json", action="store_true")
+    assets_search = assets_sub.add_parser("search", help="Search local and remote assets.")
+    assets_search.add_argument("query", nargs="+")
+    assets_search.add_argument("--kind", choices=["video", "image"], default="video")
+    assets_search.add_argument("--local-only", action="store_true")
+    assets_search.add_argument("--limit", type=int, default=10)
+    assets_search.add_argument("--json", action="store_true")
+    assets_list = assets_sub.add_parser("list", help="List files in the local asset library.")
+    assets_list.add_argument("--json", action="store_true")
+
+    dashboard = sub.add_parser("dashboard", help="Open the local browser dashboard.")
+    dashboard.add_argument("--host", default="127.0.0.1", help="Bind address (localhost by default).")
+    dashboard.add_argument("--port", type=int, default=8765)
+    dashboard.add_argument("--open", action="store_true", help="Open the browser automatically.")
 
     tasks = sub.add_parser("tasks", help="List tasks.")
     tasks.set_defaults(tasks_command=None, limit=20, status=None, json=False)
@@ -599,6 +652,122 @@ def _handle_schedule(args: argparse.Namespace, orchestrator: Orchestrator) -> in
     raise UsageError("Choose a schedule command: add, list, remove, run.")
 
 
+def _show_factory_plan(
+    story: str, options: FactoryOptions, orchestrator: Orchestrator, *, file=None
+) -> None:
+    stream = file or sys.stdout
+    print("Planned factory workflow", file=stream)
+    print("=" * 60, file=stream)
+    print(f"story    : {story}", file=stream)
+    print(f"duration : {options.duration_s or orchestrator.settings.factory_duration_s:.0f}s", file=stream)
+    print(f"platform : {options.platform}", file=stream)
+    print(f"profile  : {options.profile}", file=stream)
+    print(f"voice    : {'on' if options.voice else 'off'}", file=stream)
+    print(f"assets   : {'local + remote' if options.remote_assets else 'local only'}", file=stream)
+    print("steps    :", file=stream)
+    for number, name, role in FACTORY_STEPS:
+        print(f"  {number:>2}. {name:<16} {role or '-'}", file=stream)
+    print(
+        "Rendering happens locally with FFmpeg. The reel pauses for approval before export.",
+        file=stream,
+    )
+
+
+def _handle_factory(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    story = " ".join(args.story).strip()
+    if not story:
+        raise UsageError("Factory needs a story, e.g. mahi factory \"30 second reel about AI jobs\"")
+    options = FactoryOptions(
+        story=story,
+        duration_s=args.duration,
+        tone=args.tone,
+        platform=args.platform,
+        profile=args.profile or orchestrator.settings.video_profile,
+        voice=args.voice,
+        remote_assets=args.remote,
+        max_scenes=args.max_scenes,
+        burn_captions=args.burn_captions,
+    )
+    if not args.yes:
+        _show_factory_plan(story, options, orchestrator, file=sys.stderr if args.json else sys.stdout)
+        _confirm("Run this factory workflow now?", args.yes)
+    task = orchestrator.create_task(story, workflow="factory")
+    outcome = orchestrator.run_task(task.id, options)
+    if args.json:
+        _print_json(outcome.as_dict())
+    else:
+        _print_task_outcome(outcome)
+    return 0
+
+
+def _handle_assets(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    service = AssetService(orchestrator.settings, orchestrator.guard)
+    if args.assets_command == "status":
+        payload = service.status()
+        if args.json:
+            _print_json(payload)
+        else:
+            print("MAHI assets")
+            print("=" * 60)
+            for row in payload["providers"]:
+                marker = "[ok]  " if row["enabled"] else "[off] "
+                print(f"{marker} {row['name']}: {row['reason']}")
+            print(f"library : {payload['library_dir']} ({payload['library_files']} files)")
+            print(f"cache   : {payload['cache_dir']} ({payload['cached_files']} files)")
+            print("=" * 60)
+            print("Remote providers are optional. MAHI works offline with local files and text cards.")
+        return 0
+    if args.assets_command == "search":
+        query = " ".join(args.query)
+        candidates = service.search(
+            query, args.kind, remote=not args.local_only, per_page=max(1, args.limit)
+        )
+        if args.json:
+            _print_json([candidate.as_dict() for candidate in candidates[: args.limit]])
+        else:
+            if not candidates:
+                print("No matching assets. Add files to assets/library or configure a provider key.")
+            for candidate in candidates[: args.limit]:
+                location = candidate.local_path or candidate.download_url
+                print(
+                    f"{candidate.provider:<9} {candidate.kind:<5} "
+                    f"{candidate.width}x{candidate.height}  {candidate.author or '-':<20} {location}"
+                )
+        return 0
+    if args.assets_command == "list":
+        library = orchestrator.settings.asset_library_dir
+        files = sorted(path for path in library.rglob("*") if path.is_file()) if library else []
+        if args.json:
+            _print_json([str(path) for path in files])
+        elif not files:
+            print(f"No files in {library}. Copy images or clips there and rerun.")
+        else:
+            for path in files:
+                print(path)
+        return 0
+    raise UsageError("Choose an assets command: status, search, list.")
+
+
+def _factory_intent(text: str) -> bool:
+    lowered = text.lower()
+    if re.search(r"\.(mp4|mov|mkv|avi|webm|m4v|mpg|mpeg)\b", lowered):
+        return False
+    if not re.search(r"\b(reel|reels|short|shorts|video|factory)\b", lowered):
+        return False
+    if not re.search(r"\b(create|make|generate|banao|banana|story|about|par)\b", lowered):
+        return False
+    settings = Settings.load()
+    if settings.input_dir.is_dir():
+        clips = [
+            path
+            for path in settings.input_dir.iterdir()
+            if path.suffix.lower() in MEDIA_EXTENSIONS
+        ]
+        if clips:
+            return False
+    return True
+
+
 def _orchestrator(quiet_progress: bool = False) -> Orchestrator:
     settings = Settings.load()
     setup_logging(settings.logs_dir, quiet=False)
@@ -623,7 +792,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return exc.exit_code
 
     if natural:
-        raw = ["task", *raw]
+        raw = ["factory", *raw] if _factory_intent(" ".join(raw)) else ["task", *raw]
 
     parser = build_parser()
     args = parser.parse_args(raw)
@@ -695,6 +864,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "task":
             return _handle_task(args, orchestrator, natural)
+
+        if args.command == "factory":
+            return _handle_factory(args, orchestrator)
+
+        if args.command == "assets":
+            return _handle_assets(args, orchestrator)
+
+        if args.command == "dashboard":
+            from app.ui.dashboard import run_dashboard
+
+            run_dashboard(
+                orchestrator, host=args.host, port=args.port, open_browser=args.open
+            )
+            return 0
 
         if args.command == "tasks":
             tasks = orchestrator.list_tasks(limit=args.limit, status=args.status)

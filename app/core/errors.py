@@ -60,6 +60,14 @@ class VideoError(MahiError):
     kind = "video"
 
 
+class AssetError(MahiError):
+    kind = "asset"
+
+
+class TtsError(MahiError):
+    kind = "tts"
+
+
 class SchemaValidationError(MahiError):
     kind = "schema"
 

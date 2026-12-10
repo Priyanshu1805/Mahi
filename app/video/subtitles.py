@@ -30,7 +30,7 @@ class Cue:
 def format_timestamp(seconds: float) -> str:
     if seconds < 0:
         raise UsageError("Subtitle timestamps cannot be negative.")
-    total_ms = int(round(seconds * 1000))
+    total_ms = round(seconds * 1000)
     hours, rem = divmod(total_ms, 3_600_000)
     minutes, rem = divmod(rem, 60_000)
     secs, ms = divmod(rem, 1000)

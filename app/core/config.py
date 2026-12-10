@@ -55,9 +55,34 @@ class Settings:
     require_publish_approval: bool = True
     low_memory: bool = True
 
+    assets_dir: Path | None = None
+    asset_library_dir: Path | None = None
+    asset_cache_dir: Path | None = None
+    asset_providers: tuple[str, ...] = ("pexels", "pixabay", "unsplash")
+    pexels_api_key: str = ""
+    pixabay_api_key: str = ""
+    unsplash_api_key: str = ""
+    pexels_base_url: str = "https://api.pexels.com"
+    pixabay_base_url: str = "https://pixabay.com"
+    unsplash_base_url: str = "https://api.unsplash.com"
+    asset_max_download_mb: int = 25
+    asset_per_page: int = 5
+    asset_downloads_per_task: int = 8
+
+    piper_bin: str = ""
+    piper_model: str = ""
+    tts_enabled: bool = True
+
+    factory_duration_s: float = 30.0
+    factory_max_scenes: int = 8
+    font_file: str = ""
+
     def ensure_dirs(self) -> None:
         for path in (self.input_dir, self.output_dir, self.data_dir, self.logs_dir):
             path.mkdir(parents=True, exist_ok=True)
+        for path in (self.assets_dir, self.asset_library_dir, self.asset_cache_dir):
+            if path is not None:
+                path.mkdir(parents=True, exist_ok=True)
 
     def describe(self) -> dict[str, str]:
         return {
@@ -71,6 +96,9 @@ class Settings:
             "ollama_model": self.ollama_model,
             "video_profile": self.video_profile,
             "low_memory": str(self.low_memory),
+            "asset_library_dir": str(self.asset_library_dir or ""),
+            "asset_cache_dir": str(self.asset_cache_dir or ""),
+            "asset_providers": ",".join(self.asset_providers),
         }
 
     @classmethod
@@ -103,6 +131,9 @@ class Settings:
         video = raw.get("video", {})
         safety = raw.get("safety", {})
         app_cfg = raw.get("app", {})
+        assets_cfg = raw.get("assets", {})
+        voice_cfg = raw.get("voice", {})
+        factory_cfg = raw.get("factory", {})
 
         def resolve_dir(value: str, fallback: str) -> Path:
             candidate = Path(value or fallback).expanduser()
@@ -112,12 +143,29 @@ class Settings:
         output_dir = resolve_dir(paths.get("output", "output"), "output")
         data_dir = resolve_dir(paths.get("data", "data"), "data")
         logs_dir = resolve_dir(paths.get("logs", "logs"), "logs")
+        assets_dir = resolve_dir(paths.get("assets", "assets"), "assets")
+        asset_library_dir = resolve_dir(
+            assets_cfg.get("library_dir", "assets/library"), "assets/library"
+        )
+        asset_cache_dir = resolve_dir(
+            assets_cfg.get("cache_dir", "cache/assets"), "cache/assets"
+        )
 
         extra_roots = tuple(
             Path(p).expanduser().resolve()
             for p in safety.get("extra_allowed_paths", [])
         )
-        allowed = (project_root, input_dir, output_dir, data_dir, logs_dir, *extra_roots)
+        allowed = (
+            project_root,
+            input_dir,
+            output_dir,
+            data_dir,
+            logs_dir,
+            assets_dir,
+            asset_library_dir,
+            asset_cache_dir,
+            *extra_roots,
+        )
 
         model = os.environ.get("MAHI_OLLAMA_MODEL") or llm.get("model", "qwen2.5:3b")
         base_url = (
@@ -153,6 +201,37 @@ class Settings:
             video_preset=str(video.get("preset", "veryfast")),
             require_publish_approval=bool(safety.get("require_publish_approval", True)),
             low_memory=low_memory,
+            assets_dir=assets_dir,
+            asset_library_dir=asset_library_dir,
+            asset_cache_dir=asset_cache_dir,
+            asset_providers=tuple(
+                str(name).strip().lower()
+                for name in assets_cfg.get("providers", ["pexels", "pixabay", "unsplash"])
+                if str(name).strip()
+            ),
+            pexels_api_key=os.environ.get("PEXELS_API_KEY")
+            or str(assets_cfg.get("pexels_api_key", "")),
+            pixabay_api_key=os.environ.get("PIXABAY_API_KEY")
+            or str(assets_cfg.get("pixabay_api_key", "")),
+            unsplash_api_key=os.environ.get("UNSPLASH_API_KEY")
+            or str(assets_cfg.get("unsplash_api_key", "")),
+            pexels_base_url=os.environ.get("MAHI_PEXELS_BASE_URL")
+            or str(assets_cfg.get("pexels_base_url", "https://api.pexels.com")),
+            pixabay_base_url=os.environ.get("MAHI_PIXABAY_BASE_URL")
+            or str(assets_cfg.get("pixabay_base_url", "https://pixabay.com")),
+            unsplash_base_url=os.environ.get("MAHI_UNSPLASH_BASE_URL")
+            or str(assets_cfg.get("unsplash_base_url", "https://api.unsplash.com")),
+            asset_max_download_mb=int(assets_cfg.get("max_download_mb", 25)),
+            asset_per_page=int(assets_cfg.get("per_page", 5)),
+            asset_downloads_per_task=int(assets_cfg.get("downloads_per_task", 8)),
+            piper_bin=os.environ.get("MAHI_PIPER_BIN") or str(voice_cfg.get("piper_bin", "")),
+            piper_model=os.environ.get("MAHI_PIPER_MODEL")
+            or str(voice_cfg.get("piper_model", "")),
+            tts_enabled=bool(voice_cfg.get("tts_enabled", True)),
+            factory_duration_s=float(factory_cfg.get("duration_seconds", 30)),
+            factory_max_scenes=max(2, int(factory_cfg.get("max_scenes", 8))),
+            font_file=os.environ.get("MAHI_FONT_FILE")
+            or str(video.get("font_file", "")),
         )
         settings.ensure_dirs()
         return settings

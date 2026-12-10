@@ -6,13 +6,14 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from app.core.errors import VideoError
-from app.video.ffmpeg import FFmpegEngine, RenderResult, format_duration, parse_time
+from app.video.ffmpeg import (
+    FFmpegEngine,
+    RenderResult,
+    escape_filter_path,
+    format_duration,
+    parse_time,
+)
 from app.video.profiles import get_profile
-
-
-def _escape_filter_path(path: Path) -> str:
-    text = str(path).replace("\\", "/")
-    return text.replace(":", r"\:").replace("'", r"\'")
 
 
 class VideoEditor:
@@ -230,7 +231,7 @@ class VideoEditor:
             "-i",
             str(video),
             "-vf",
-            f"subtitles='{_escape_filter_path(subtitles)}'",
+            f"subtitles='{escape_filter_path(subtitles)}'",
             *self.engine._encode_args(),
             str(output),
         ]

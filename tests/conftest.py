@@ -84,6 +84,41 @@ CANNED: dict[str, dict[str, Any]] = {
             }
         ]
     },
+    "required_assets": {
+        "required_assets": [
+            {
+                "scene_index": 1,
+                "description": "espresso pouring close up",
+                "source": "needed",
+            },
+            {
+                "scene_index": 2,
+                "description": "espresso pouring close up",
+                "source": "needed",
+            },
+        ],
+        "missing_assets": ["espresso pouring close up"],
+        "note": "Stock footage or a local clip is needed.",
+    },
+    "recommended_aspect_ratio": {
+        "recommended_aspect_ratio": "9:16",
+        "duration_target": "20-30s",
+        "title": "Fix your sour espresso",
+        "description": "A short reel about grind size.",
+        "hashtags": ["#espresso", "#coffee"],
+        "checklist": ["Watch with sound", "Check captions"],
+    },
+    "issues": {
+        "issues": [],
+        "passed": True,
+        "report": "No blockers found.",
+    },
+    "package_contents": {
+        "status": "waiting_for_approval",
+        "package_contents": [],
+        "blocked_reason": "",
+        "manual_upload_checklist": ["Approve the task"],
+    },
 }
 
 NARRATION = (
@@ -145,13 +180,13 @@ class FakeOllama:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def do_GET(self) -> None:  # noqa: N802 - http.server API
+            def do_GET(self) -> None:
                 if self.path == "/api/tags":
                     self._send(200, {"models": [{"name": name} for name in outer.models]})
                 else:
                     self._send(404, {"error": "not found"})
 
-            def do_POST(self) -> None:  # noqa: N802 - http.server API
+            def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length", 0))
                 payload = json.loads(self.rfile.read(length) or b"{}")
                 outer.requests.append(payload)
@@ -266,6 +301,12 @@ def settings(tmp_path: Path) -> Settings:
         allowed_roots=(root,),
         ollama_base_url="http://127.0.0.1:9",
         video_profile="vertical_720",
+        assets_dir=root / "assets",
+        asset_library_dir=root / "assets" / "library",
+        asset_cache_dir=root / "cache" / "assets",
+        pexels_api_key="",
+        pixabay_api_key="",
+        unsplash_api_key="",
     )
     resolved.ensure_dirs()
     return resolved
@@ -310,6 +351,35 @@ def sample_clip(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     if completed.returncode != 0:
         pytest.skip(f"could not build test clip: {completed.stderr}")
+    return path
+
+
+@pytest.fixture(scope="session")
+def sample_image(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    if not FFMPEG:
+        pytest.skip("ffmpeg is not installed")
+    directory = tmp_path_factory.mktemp("media-image")
+    path = directory / "image.jpg"
+    completed = subprocess.run(
+        [
+            FFMPEG,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x2E4057:s=1080x1920",
+            "-frames:v",
+            "1",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        pytest.skip(f"could not build test image: {completed.stderr}")
     return path
 
 

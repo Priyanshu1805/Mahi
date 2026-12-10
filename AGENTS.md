@@ -16,9 +16,11 @@ python -m app doctor          # environment checks
 python -m app status
 python -m app agents list
 python -m app task "Create a reel" --footage input/clip.mp4 --yes
+python -m app factory "30 second reel about AI jobs" --yes
+python -m app assets status
 python -m app video probe input/clip.mp4
 python -m pytest              # full suite
-python -m ruff check app tests --select E,F,W,I,UP,B --ignore E501
+python -m ruff check .        # lint
 ```
 
 On Windows use `run_mahi.bat` or the `mahi` console script after `pip install -e .`.
@@ -26,7 +28,15 @@ On Windows use `run_mahi.bat` or the `mahi` console script after `pip install -e
 ## Architecture
 
 - `app/core/orchestrator.py` wires everything. It is the only composition root.
-- `app/workflows/content_pipeline.py` owns the 12 sequential steps and resume logic.
+- `app/workflows/content_pipeline.py` owns the footage workflow and resume logic.
+- `app/workflows/factory_pipeline.py` owns story-to-reel: script, scenes, assets, TTS,
+  captions, render, approval, export.
+- `app/assets/` holds free stock providers, the local library, deterministic ranking,
+  and downloads. Providers must degrade to "disabled" when a key is missing.
+- `app/video/scenes.py` renders image motion, clips, and text cards, then concatenates
+  and adds voiceover. It must never claim generated footage.
+- `app/ui/dashboard.py` serves a localhost-only JSON API and `dashboard.html`. It must
+  stay bound to `127.0.0.1` by default and must not add authentication-free remote access.
 - `app/agents/registry.py` loads `config/agents/*.json`. Every role must keep a valid
   contract: id, name, purpose, instructions, input/output schemas, tools, forbidden
   actions, timeout, retry, tests, and sample IO.
@@ -40,8 +50,8 @@ On Windows use `run_mahi.bat` or the `mahi` console script after `pip install -e
 
 ## Non-negotiable rules
 
-1. Do not claim a feature works unless a test ran it. Voice, live browsing, video
-   generation, transcription, and social publishing are intentionally absent.
+1. Do not claim a feature works unless a test ran it. Wake word, STT, live browsing,
+   generative video/image models, a dashboard, and social publishing are absent.
 2. Keep one model request and one render at a time. The locks are deliberate.
 3. Never auto-execute model-generated commands.
 4. Publishing requires an approved approval record. Packages must stay `published: false`.
@@ -51,8 +61,10 @@ On Windows use `run_mahi.bat` or the `mahi` console script after `pip install -e
 ## Tests
 
 `tests/conftest.py` provides a real local HTTP server that implements Ollama's endpoints,
-so adapter and workflow tests exercise real sockets, not mocks. Video tests generate real
-media with FFmpeg. CLI tests run `python -m app` as subprocesses against a temporary
+so adapter and workflow tests exercise real sockets, not mocks. `tests/test_assets.py`
+runs its own HTTP server for Pexels/Pixabay/Unsplash responses and media downloads. Video
+tests generate real media with FFmpeg. `tests/test_tts.py` runs a real executable that
+writes a WAV. CLI tests run `python -m app` as subprocesses against a temporary
 `MAHI_HOME`.
 
 Run the suite before finishing any change. Keep `ruff` clean.

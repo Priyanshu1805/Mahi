@@ -84,6 +84,8 @@ class ExportPackager:
         thumbnail_path: str | Path | None = None,
         qa_report: str = "",
         require_approval: bool | None = None,
+        extras: dict[str, str | Path] | None = None,
+        metadata_extra: dict[str, Any] | None = None,
     ) -> ExportResult:
         task = self.store.get_task(task_id)
         approval = self.store.latest_approval(task_id)
@@ -126,6 +128,12 @@ class ExportPackager:
         if thumbnail_path:
             thumbnail = self.guard.resolve_input(thumbnail_path)
             shutil.copy2(thumbnail, package_dir / f"thumbnail{thumbnail.suffix.lower()}")
+        extra_names: list[str] = []
+        for name, path in (extras or {}).items():
+            source = self.guard.resolve_input(path)
+            target_name = Path(name).name
+            shutil.copy2(source, package_dir / target_name)
+            extra_names.append(target_name)
 
         metadata = {
             "task_id": task_id,
@@ -141,6 +149,8 @@ class ExportPackager:
             "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "published": False,
             "publishing_note": "Manual upload only. MAHI did not publish this content.",
+            "extra_files": extra_names,
+            **(metadata_extra or {}),
         }
         (package_dir / "metadata.json").write_text(
             json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
