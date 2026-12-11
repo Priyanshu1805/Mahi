@@ -14,17 +14,17 @@ Install Git for Windows once:
 Close and reopen PowerShell, then clone the GitHub repository:
 
     cd C:\Users\Priyanshu\Desktop
-    git clone https://github.com/<owner>/<repo>.git Mahi
+    git clone https://github.com/Priyanshu1805/Mahi.git Mahi
     cd Mahi
 
 This gives you `mahi check-update` and `mahi update`, so future updates do not
-need another ZIP download. See INSTALL-UPDATES.md for details.
+need another ZIP download. See INSTALL-GITHUB.md for details.
 
 Offline alternative: extract Mahi.zip so that this file ends up here:
 
     C:\Users\Priyanshu\Desktop\Mahi\INSTALL-WINDOWS.txt
 
-You can migrate that folder to Git later; INSTALL-UPDATES.md explains how.
+You can migrate that folder to Git later; INSTALL-GITHUB.md explains how.
 
 STEP 1 — Python 3.12
 --------------------

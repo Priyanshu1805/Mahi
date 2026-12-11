@@ -109,7 +109,8 @@ extra_allowed_paths = []
 
 [update]
 # Git-based updates from the GitHub repository that owns this checkout.
-# First-time install: git clone <your-repo-url> Mahi
+# Official repo: https://github.com/Priyanshu1805/Mahi
+# First-time install: git clone https://github.com/Priyanshu1805/Mahi.git Mahi
 # Then: mahi check-update / mahi update
 enabled = true
 remote = "origin"

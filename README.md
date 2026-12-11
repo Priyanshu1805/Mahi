@@ -65,7 +65,7 @@ you can write to works. On this machine the intended path is
 
 ```powershell
 cd C:\Users\Priyanshu\Desktop
-git clone https://github.com/<owner>/<repo>.git Mahi
+git clone https://github.com/Priyanshu1805/Mahi.git Mahi
 cd Mahi
 
 py -3.12 -m venv .venv
@@ -85,7 +85,7 @@ Open the setup wizard at <http://127.0.0.1:8765/setup> after `mahi dashboard` fo
 actions, free API-key entry, readiness checks, and a browser microphone test.
 
 For GitHub-based updates, install from a clone instead of a ZIP and use
-`mahi check-update` / `mahi update`. See [INSTALL-UPDATES.md](INSTALL-UPDATES.md).
+`mahi check-update` / `mahi update`. See [INSTALL-GITHUB.md](INSTALL-GITHUB.md).
 
 `mahi doctor` prints one line per check and an actionable hint for anything that is
 missing. It exits with `0` only when no required check fails. The only manual Windows

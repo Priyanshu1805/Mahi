@@ -33,6 +33,7 @@ INCLUDE_FILES = (
     ".gitignore",
     "AGENTS.md",
     "INSTALL-WINDOWS.txt",
+    "INSTALL-GITHUB.md",
     "INSTALL-UPDATES.md",
     "MAHI_AI_Zero_Budget_Local_First_Build_Specification.pdf",
     "PROJECT_AUDIT.md",

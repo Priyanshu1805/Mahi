@@ -31,7 +31,7 @@ def test_release_archive_has_checksum_manifest_and_excludes_local_state(tmp_path
         '[project]\nname = "mahi-test"\nversion = "3.0.1"\n', encoding="utf-8"
     )
     (root / "README.md").write_text("readme\n", encoding="utf-8")
-    (root / "INSTALL-UPDATES.md").write_text("updates\n", encoding="utf-8")
+    (root / "INSTALL-GITHUB.md").write_text("updates\n", encoding="utf-8")
 
     module = _builder()
     result = module.build_release(root)
@@ -44,5 +44,5 @@ def test_release_archive_has_checksum_manifest_and_excludes_local_state(tmp_path
     assert manifest["file_count"] == len(manifest["files"])
     names = zipfile.ZipFile(archive).namelist()
     assert "app/main.py" in names
-    assert "INSTALL-UPDATES.md" in names
+    assert "INSTALL-GITHUB.md" in names
     assert not any(name.startswith("data/") for name in names)

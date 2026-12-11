@@ -242,7 +242,7 @@ logins or CAPTCHAs; social upload depends on a user-controlled webhook.
 | Automatic pre-update backup | Working | `data/backups/mahi-before-update-*.zip`; source/config only |
 | Automatic dependency upgrade | Working | `pip install --upgrade -e .` and `requirements.txt` |
 | Release packaging | Working | `.github/workflows/release.yml`; `scripts/build_release.py` |
-| Update documentation | Working | `INSTALL-UPDATES.md` |
+| Update documentation | Working | `INSTALL-GITHUB.md` |
 
 The update path is pull-only. It never pushes to GitHub, never downloads a ZIP for
 routine updates, and never claims success when Git, the remote, or pip fails.
