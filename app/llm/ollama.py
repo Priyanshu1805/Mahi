@@ -17,6 +17,7 @@ from app.core.errors import (
     LlmTimeout,
     LlmUnavailable,
 )
+from app.core.resources import exclusive_compute
 
 # One model request at a time keeps the 8 GB target machine responsive.
 _LLM_LOCK = threading.Lock()
@@ -199,7 +200,14 @@ class OllamaClient:
                 hint="MAHI runs one model call at a time by default on 8 GB machines.",
             )
         try:
-            response = self._with_retries(lambda: self._request("/api/chat", payload))
+            try:
+                with exclusive_compute(timeout_s=self.timeout_s):
+                    response = self._with_retries(lambda: self._request("/api/chat", payload))
+            except TimeoutError as exc:
+                raise LlmTimeout(
+                    "A video render is still using the machine.",
+                    hint="MAHI runs one heavy job at a time on 8 GB machines; retry when the render finishes.",
+                ) from exc
         finally:
             _LLM_LOCK.release()
 

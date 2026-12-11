@@ -18,13 +18,23 @@ from app.core.config import Settings
 from app.core.errors import ApprovalRequired, MahiError, UsageError
 from app.core.logging_setup import setup_logging
 from app.core.orchestrator import Orchestrator
+from app.images.service import build_image_generator
 from app.memory.tasks import TaskStatus
 from app.scheduler.jobs import Scheduler
 from app.security.shell import confirm
+from app.setup.service import SetupService
+from app.system.hardware import hardware_status
+from app.update.service import UpdateInfo, UpdateResult, UpdateService
 from app.video.profiles import profile_names
-from app.voice.status import check_voice_stack
+from app.voice.conversation import VoiceConversation
+from app.voice.stt import build_stt
+from app.voice.tts import MultiVoiceTTS
 from app.workflows.content_pipeline import STEPS, PipelineOptions, PipelineOutcome
-from app.workflows.factory_pipeline import FACTORY_STEPS, FactoryOptions
+from app.workflows.factory_pipeline import (
+    FACTORY_STEPS,
+    FactoryOptions,
+    FactoryPipeline,
+)
 
 MEDIA_EXTENSIONS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".mpg", ".mpeg"}
 
@@ -46,6 +56,15 @@ COMMANDS = {
     "factory",
     "assets",
     "dashboard",
+    "images",
+    "system",
+    "browser",
+    "publish",
+    "gpu",
+    "setup",
+    "model",
+    "check-update",
+    "update",
     "version",
 }
 
@@ -76,7 +95,8 @@ def _print_status(report: dict[str, Any]) -> None:
     print(f"database      : {report['database']} (schema {report['schema_version']})")
     print(f"model         : {report['model']} @ {report['ollama']}")
     print(f"ffmpeg        : {report['ffmpeg']}")
-    print(f"video profile : {report['video_profile']}")
+    print(f"video profile : {report['video_profile']} ({report['video_codec']})")
+    print(f"gpu profile   : {report['gpu_profile']}")
     print(f"low memory    : {report['low_memory']}")
     print(f"agents        : {report['agents']}")
     print("tasks         : " + ", ".join(f"{k}={v}" for k, v in report["task_counts"].items()))
@@ -163,6 +183,12 @@ def build_parser() -> argparse.ArgumentParser:
             "  mahi video vertical input/clip.mp4\n"
             "  mahi factory \"30 second reel about AI jobs\"\n"
             "  mahi assets status\n"
+            "  mahi setup --yes\n"
+            "  mahi voice setup --yes\n"
+            "  mahi voice test --seconds 5\n"
+            "  mahi model setup --yes\n"
+            "  mahi check-update\n"
+            "  mahi update --yes\n"
             "  mahi \"create a reel from this folder\""
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -220,6 +246,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Burn captions into the video.",
     )
     factory.add_argument("--max-scenes", type=int, default=None)
+    factory.add_argument(
+        "--generate-images",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Use the configured local FLUX/SDXL backend for missing scenes.",
+    )
     factory.add_argument("--yes", action="store_true", help="Skip the confirmation prompt.")
     factory.add_argument("--json", action="store_true")
 
@@ -236,6 +268,44 @@ def build_parser() -> argparse.ArgumentParser:
     assets_search.add_argument("--json", action="store_true")
     assets_list = assets_sub.add_parser("list", help="List files in the local asset library.")
     assets_list.add_argument("--json", action="store_true")
+
+    setup = sub.add_parser("setup", help="Install dependencies, download local models, and configure MAHI.")
+    setup.add_argument("--yes", action="store_true", help="Confirm installs and downloads.")
+    setup.add_argument("--dry-run", action="store_true", help="Show planned actions without changing anything.")
+    setup.add_argument("--no-deps", action="store_true", help="Skip Python package installation.")
+    setup.add_argument("--no-system", action="store_true", help="Skip winget/system installation.")
+    setup.add_argument("--no-models", action="store_true", help="Skip voice model downloads.")
+    setup.add_argument("--browser", action="store_true", help="Install Playwright and Chromium.")
+    setup.add_argument("--images", action="store_true", help="Install optional torch/diffusers packages.")
+    setup.add_argument("--pull-ollama", action="store_true", help="Pull the configured Ollama model.")
+    setup.add_argument("--no-ollama-model", action="store_true", help="Do not pull the Ollama text model.")
+    setup.add_argument("--language", choices=["all", "en", "hi"], default="all")
+    setup.add_argument("--json", action="store_true")
+
+    model = sub.add_parser("model", help="Inspect and download local voice models.")
+    model.set_defaults(model_command=None, json=False, dry_run=False)
+    model_sub = model.add_subparsers(dest="model_command")
+    model_setup = model_sub.add_parser("setup", help="Download and configure local voice models.")
+    model_setup.add_argument("--yes", action="store_true")
+    model_setup.add_argument("--dry-run", action="store_true")
+    model_setup.add_argument("--language", choices=["all", "en", "hi"], default="all")
+    model_setup.add_argument("--stt", choices=["all", "vosk", "whisper", "piper"], default="all")
+    model_setup.add_argument("--json", action="store_true")
+    model_list = model_sub.add_parser("list", help="List pinned model downloads.")
+    model_list.add_argument("--json", action="store_true")
+
+    check_update = sub.add_parser(
+        "check-update", help="Check the configured Git remote for a newer MAHI commit."
+    )
+    check_update.add_argument("--json", action="store_true")
+
+    update = sub.add_parser(
+        "update", help="Back up MAHI, fast-forward from Git, and upgrade dependencies."
+    )
+    update.add_argument("--yes", action="store_true", help="Confirm the update.")
+    update.add_argument("--force", action="store_true", help="Allow updating over local changes.")
+    update.add_argument("--no-deps", action="store_true", help="Skip pip dependency upgrades.")
+    update.add_argument("--json", action="store_true")
 
     dashboard = sub.add_parser("dashboard", help="Open the local browser dashboard.")
     dashboard.add_argument("--host", default="127.0.0.1", help="Bind address (localhost by default).")
@@ -289,13 +359,27 @@ def build_parser() -> argparse.ArgumentParser:
     burn.add_argument("--out")
     burn.add_argument("--json", action="store_true")
 
-    memory = sub.add_parser("memory", help="Show stored notes and audit events.")
+    memory = sub.add_parser("memory", help="Show notes, events, and long-term memory.")
     memory.set_defaults(memory_command=None, task=None, limit=20, json=False)
     memory_sub = memory.add_subparsers(dest="memory_command")
     memory_show = memory_sub.add_parser("show", help="Show notes and events.")
     memory_show.add_argument("--task")
     memory_show.add_argument("--limit", type=int, default=20)
     memory_show.add_argument("--json", action="store_true")
+    memory_remember = memory_sub.add_parser("remember", help="Save a durable fact or preference.")
+    memory_remember.add_argument("text", nargs="+")
+    memory_remember.add_argument("--kind", default="fact")
+    memory_remember.add_argument("--tag", action="append", default=[])
+    memory_remember.add_argument("--json", action="store_true")
+    memory_recall = memory_sub.add_parser("recall", help="Search long-term memory.")
+    memory_recall.add_argument("query", nargs="+")
+    memory_recall.add_argument("--limit", type=int, default=5)
+    memory_recall.add_argument("--json", action="store_true")
+    memory_list = memory_sub.add_parser("list", help="List long-term memory.")
+    memory_list.add_argument("--limit", type=int, default=50)
+    memory_list.add_argument("--json", action="store_true")
+    memory_forget = memory_sub.add_parser("forget", help="Delete one memory by id.")
+    memory_forget.add_argument("memory_id", type=int)
 
     logs = sub.add_parser("logs", help="Show the tail of the MAHI log.")
     logs.add_argument("--lines", type=int, default=50)
@@ -305,7 +389,10 @@ def build_parser() -> argparse.ArgumentParser:
     schedule_sub = schedule.add_subparsers(dest="schedule_command")
     schedule_add = schedule_sub.add_parser("add", help="Add a job.")
     schedule_add.add_argument("name")
-    schedule_add.add_argument("--command", required=True, help="Task request to run.")
+    schedule_add.add_argument("--command", dest="job_command", help="Task request to run.")
+    schedule_add.add_argument(
+        "--publish", metavar="TASK_ID", help="Publish an approved completed task instead."
+    )
     group = schedule_add.add_mutually_exclusive_group(required=True)
     group.add_argument("--every", type=int, metavar="MINUTES")
     group.add_argument("--daily", metavar="HH:MM")
@@ -335,11 +422,115 @@ def build_parser() -> argparse.ArgumentParser:
     analytics.add_argument("--task", default=None, help="Optional task ID to link the analysis.")
     analytics.add_argument("--json", action="store_true")
 
-    voice = sub.add_parser("voice", help="Check optional voice components.")
+    voice = sub.add_parser("voice", help="Wake words, listening, STT, and TTS.")
     voice.set_defaults(voice_command=None, json=False)
     voice_sub = voice.add_subparsers(dest="voice_command")
     voice_status = voice_sub.add_parser("status", help="Report voice readiness honestly.")
     voice_status.add_argument("--json", action="store_true")
+    voice_say = voice_sub.add_parser("say", help="Speak text with a local Piper voice.")
+    voice_say.add_argument("text", nargs="+")
+    voice_say.add_argument("--out")
+    voice_say.add_argument("--language", default="auto", choices=["auto", "en", "hi"])
+    voice_say.add_argument("--json", action="store_true")
+    voice_transcribe = voice_sub.add_parser("transcribe", help="Transcribe a local audio file.")
+    voice_transcribe.add_argument("audio")
+    voice_transcribe.add_argument("--language", default="auto", choices=["auto", "en", "hi"])
+    voice_transcribe.add_argument("--json", action="store_true")
+    voice_listen = voice_sub.add_parser("listen", help="Record and listen for a wake word.")
+    voice_listen.add_argument("--seconds", type=float, default=None)
+    voice_listen.add_argument("--turns", type=int, default=1)
+    voice_listen.add_argument(
+        "--continuous",
+        action="store_true",
+        help="Keep listening until Ctrl+C instead of stopping after --turns.",
+    )
+    voice_listen.add_argument(
+        "--require-wake", action=argparse.BooleanOptionalAction, default=True
+    )
+    voice_listen.add_argument(
+        "--keep-audio",
+        action="store_true",
+        help="Keep recorded WAV files in data/voice after transcription.",
+    )
+    voice_listen.add_argument("--json", action="store_true")
+    voice_setup = voice_sub.add_parser("setup", help="Install voice dependencies and download models.")
+    voice_setup.add_argument("--yes", action="store_true")
+    voice_setup.add_argument("--dry-run", action="store_true")
+    voice_setup.add_argument("--no-deps", action="store_true")
+    voice_setup.add_argument("--no-models", action="store_true")
+    voice_setup.add_argument("--language", choices=["all", "en", "hi"], default="all")
+    voice_setup.add_argument("--test", action="store_true", help="Run a real microphone test after setup.")
+    voice_setup.add_argument("--json", action="store_true")
+    voice_test = voice_sub.add_parser("test", help="Run a full local voice turn and report every stage.")
+    voice_test.add_argument("--seconds", type=float, default=5.0)
+    voice_test.add_argument("--language", default="auto", choices=["auto", "en", "hi"])
+    voice_test.add_argument("--input", help="Use a WAV file instead of the microphone.")
+    voice_test.add_argument("--allow-no-wake", action="store_true")
+    voice_test.add_argument("--keep-audio", action="store_true")
+    voice_test.add_argument("--json", action="store_true")
+
+    images = sub.add_parser("images", help="Local FLUX/SDXL image generation.")
+    images.set_defaults(images_command=None, json=False)
+    images_sub = images.add_subparsers(dest="images_command")
+    images_status = images_sub.add_parser("status", help="Report the image backend.")
+    images_status.add_argument("--json", action="store_true")
+    images_generate = images_sub.add_parser("generate", help="Generate one image locally.")
+    images_generate.add_argument("prompt", nargs="+")
+    images_generate.add_argument("--out")
+    images_generate.add_argument("--seed", type=int, default=None)
+    images_generate.add_argument("--width", type=int, default=None)
+    images_generate.add_argument("--height", type=int, default=None)
+    images_generate.add_argument("--json", action="store_true")
+    images_verify = images_sub.add_parser("verify", help="Generate a small image to verify the local backend.")
+    images_verify.add_argument("--prompt", default="A simple test card for MAHI")
+    images_verify.add_argument("--out")
+    images_verify.add_argument("--json", action="store_true")
+
+    system = sub.add_parser("system", help="Safe Windows app, command, and file automation.")
+    system.set_defaults(system_command=None, json=False)
+    system_sub = system.add_subparsers(dest="system_command")
+    system_status = system_sub.add_parser("status", help="Show allow-lists.")
+    system_status.add_argument("--json", action="store_true")
+    system_open = system_sub.add_parser("open-app", help="Open an allow-listed app.")
+    system_open.add_argument("name")
+    system_open.add_argument("--arg", action="append", default=[])
+    system_open.add_argument("--yes", action="store_true")
+    system_run = system_sub.add_parser("run", help="Run an allow-listed command without a shell.")
+    system_run.add_argument("argv", nargs=argparse.REMAINDER)
+    system_run.add_argument("--yes", action="store_true")
+    system_run.add_argument("--json", action="store_true")
+    system_file = system_sub.add_parser("file", help="Copy, move, or delete a file.")
+    system_file.add_argument("action", choices=["copy", "move", "delete", "list"])
+    system_file.add_argument("source")
+    system_file.add_argument("destination", nargs="?")
+    system_file.add_argument("--yes", action="store_true")
+    system_file.add_argument("--json", action="store_true")
+
+    browser = sub.add_parser("browser", help="Optional Playwright browser automation.")
+    browser.set_defaults(browser_command=None, json=False)
+    browser_sub = browser.add_subparsers(dest="browser_command")
+    browser_status = browser_sub.add_parser("status", help="Report Playwright readiness.")
+    browser_status.add_argument("--json", action="store_true")
+    browser_shot = browser_sub.add_parser("screenshot", help="Open a URL and save a screenshot.")
+    browser_shot.add_argument("url")
+    browser_shot.add_argument("--out", required=True)
+    browser_shot.add_argument("--headed", action="store_true")
+    browser_shot.add_argument("--json", action="store_true")
+
+    publish = sub.add_parser("publish", help="Send an approved package to the configured webhook.")
+    publish.add_argument("task_id")
+    publish.add_argument("--platform", default=None)
+    publish.add_argument("--note", default=None)
+    publish.add_argument("--yes", action="store_true")
+    publish.add_argument("--json", action="store_true")
+
+    gpu = sub.add_parser("gpu", help="Detect the GPU and show the RTX 3050 profile.")
+    gpu.set_defaults(gpu_command=None, json=False)
+    gpu_sub = gpu.add_subparsers(dest="gpu_command")
+    gpu_status = gpu_sub.add_parser("status", help="Show GPU, NVENC, and profile.")
+    gpu_status.add_argument("--json", action="store_true")
+    gpu_profile = gpu_sub.add_parser("profile", help="Show conservative settings.")
+    gpu_profile.add_argument("--json", action="store_true")
 
     return parser
 
@@ -595,6 +786,10 @@ def _handle_video(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
 
 def _scheduled_runner(orchestrator: Orchestrator):
     def run(command: str) -> str:
+        if command.startswith("publish:"):
+            task_id = command.split(":", 1)[1].strip()
+            orchestrator.publish_task(task_id)
+            return task_id
         options = PipelineOptions(
             footage=_detect_footage(command, orchestrator.settings, orchestrator),
             profile=orchestrator.settings.video_profile,
@@ -609,8 +804,11 @@ def _scheduled_runner(orchestrator: Orchestrator):
 def _handle_schedule(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
     scheduler = Scheduler(orchestrator.db, _scheduled_runner(orchestrator))
     if args.schedule_command == "add":
+        if bool(args.job_command) == bool(args.publish):
+            raise UsageError("Choose exactly one: --command TEXT or --publish TASK_ID.")
+        command = args.job_command or f"publish:{args.publish}"
         job = scheduler.add(
-            args.name, args.command, interval_minutes=args.every, daily_at=args.daily
+            args.name, command, interval_minutes=args.every, daily_at=args.daily
         )
         print(f"Added job '{job.name}' (next run {job.next_run_at}).")
         return 0
@@ -664,6 +862,7 @@ def _show_factory_plan(
     print(f"profile  : {options.profile}", file=stream)
     print(f"voice    : {'on' if options.voice else 'off'}", file=stream)
     print(f"assets   : {'local + remote' if options.remote_assets else 'local only'}", file=stream)
+    print(f"images   : {'local AI generation' if options.generate_images else 'off'}", file=stream)
     print("steps    :", file=stream)
     for number, name, role in FACTORY_STEPS:
         print(f"  {number:>2}. {name:<16} {role or '-'}", file=stream)
@@ -687,7 +886,9 @@ def _handle_factory(args: argparse.Namespace, orchestrator: Orchestrator) -> int
         remote_assets=args.remote,
         max_scenes=args.max_scenes,
         burn_captions=args.burn_captions,
+        generate_images=args.generate_images,
     )
+    FactoryPipeline.validate_options(options)
     if not args.yes:
         _show_factory_plan(story, options, orchestrator, file=sys.stderr if args.json else sys.stdout)
         _confirm("Run this factory workflow now?", args.yes)
@@ -748,13 +949,569 @@ def _handle_assets(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
     raise UsageError("Choose an assets command: status, search, list.")
 
 
+
+def _languages(value: str) -> tuple[str, ...]:
+    return ("en", "hi") if value == "all" else (value,)
+
+
+def _setup_progress(enabled: bool):
+    def report(message: str, fraction: float | None = None) -> None:
+        if not enabled:
+            return
+        suffix = f" ({fraction * 100:.0f}%)" if fraction is not None else ""
+        print(f"  {message}{suffix}")
+
+    return report
+
+
+def _print_setup_report(report: dict[str, Any]) -> None:
+    print("MAHI setup")
+    print("=" * 60)
+    for step in report.get("steps", []):
+        print(f"[{step['status']:<10}] {step['action']}: {step['detail']}")
+    for error in report.get("errors", []):
+        print(f"[error] {error}")
+    status = report.get("status", {})
+    print("=" * 60)
+    for check in status.get("checks", []):
+        print(f"[{check['status']:<4}] {check['label']}: {check['detail']}")
+        if check.get("hint"):
+            print(f"       hint: {check['hint']}")
+    print("Result:", "ready" if report.get("ok") else "action required")
+
+
+def _print_update_info(info: UpdateInfo) -> None:
+    print("MAHI update check")
+    print("=" * 60)
+    print(f"repository : {info.repository}")
+    print(f"remote     : {info.remote}/{info.branch}")
+    if info.remote_url:
+        print(f"url        : {info.remote_url}")
+    if info.current_branch:
+        print(f"branch     : {info.current_branch}")
+    if info.local_commit:
+        print(f"local      : {info.local_commit_short}  version {info.local_version or 'unknown'}")
+    if info.remote_commit:
+        print(f"remote     : {info.remote_commit_short}  version {info.remote_version or 'unknown'}")
+    if info.error:
+        print(f"status     : error - {info.error}")
+        if info.hint:
+            print(f"hint       : {info.hint}")
+        return
+    if info.update_available:
+        print(f"status     : update available ({info.behind} commit(s) behind)")
+    else:
+        print("status     : up to date")
+    print(f"dirty tree : {'yes' if info.dirty else 'no'}")
+    print(f"backups    : {info.backup_dir}")
+    if info.hint:
+        print(f"hint       : {info.hint}")
+    if info.update_available:
+        print("run        : mahi update")
+
+
+def _handle_check_update(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    info = UpdateService(orchestrator.settings).check()
+    if args.json:
+        _print_json(info.as_dict())
+    else:
+        _print_update_info(info)
+    return 1 if info.error else 0
+
+
+def _print_update_result(result: UpdateResult) -> None:
+    print("MAHI update")
+    print("=" * 60)
+    print(f"status     : {result.status}")
+    if result.old_commit:
+        print(f"before     : {result.old_commit_short}  version {result.old_version or 'unknown'}")
+    if result.new_commit:
+        print(f"after      : {result.new_commit_short}  version {result.new_version or 'unknown'}")
+    if result.backup:
+        print(f"backup     : {result.backup}")
+    for step in result.dependencies:
+        print(f"deps       : [{step.status}] {' '.join(step.command)}")
+        if step.detail:
+            print(f"             {step.detail}")
+    for error in result.errors:
+        print(f"ERROR      : {error}")
+    if result.status == "up_to_date":
+        print("MAHI is already up to date.")
+    elif result.restart_required:
+        print("Restart MAHI (and reopen PowerShell) to use the updated code.")
+
+
+def _handle_update(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    service = UpdateService(orchestrator.settings)
+    if not args.yes:
+        _confirm(
+            "Back up MAHI, fast-forward from Git, and upgrade dependencies now?",
+            False,
+        )
+    result = service.update(
+        yes=True,
+        force=args.force,
+        upgrade_dependencies=not args.no_deps,
+    )
+    if args.json:
+        _print_json(result.as_dict())
+    else:
+        _print_update_result(result)
+    return 0 if result.ok else 1
+
+
+def _handle_setup(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    service = SetupService(
+        orchestrator.settings,
+        dry_run=args.dry_run,
+        progress=_setup_progress(not args.json),
+    )
+    languages = _languages(args.language)
+    plan = service.plan(languages=languages)
+    if not args.json:
+        print(
+            f"Setup plan: {plan['count']} voice model file(s), about {plan['approx_mb']} MB, "
+            "plus optional Python packages and Windows tools."
+        )
+    if not args.yes and not args.dry_run:
+        _confirm("Install dependencies and download the local setup files now?", False)
+    report = service.run_full(
+        yes=True,
+        dependencies=not args.no_deps,
+        system=not args.no_system,
+        models=not args.no_models,
+        browser=args.browser,
+        images=args.images,
+        pull_ollama=not args.no_ollama_model,
+        languages=languages,
+    )
+    orchestrator.reload_settings()
+    if args.json:
+        _print_json(report)
+    else:
+        _print_setup_report(report)
+    return 0 if report["ok"] else 1
+
+
+def _handle_model(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    service = SetupService(orchestrator.settings, dry_run=args.dry_run)
+    if args.model_command == "list":
+        plan = service.plan()
+        if args.json:
+            _print_json(plan)
+        else:
+            for item in plan["items"]:
+                print(f"{item['id']:<20} {item['language']:<4} ~{item['approx_mb']:>4} MB  {item['label']}")
+            print(f"Total: {plan['count']} file(s), about {plan['approx_mb']} MB")
+        return 0
+    if args.model_command == "setup":
+        languages = _languages(args.language)
+        groups = (
+            ("vosk", "whisper", "piper")
+            if args.stt == "all"
+            else (args.stt,)
+        )
+        plan = service.plan(languages=languages, groups=groups)
+        if not args.json:
+            print(
+                f"Model plan: {plan['count']} file(s), about {plan['approx_mb']} MB. "
+                "All downloads are local, free, and checksum/size checked."
+            )
+        if not args.yes and not args.dry_run:
+            _confirm(f"Download {plan['count']} model file(s), about {plan['approx_mb']} MB?", False)
+        results = service.download_models(
+            languages=languages,
+            groups=groups,
+            yes=True,
+        )
+        orchestrator.reload_settings()
+        if args.json:
+            _print_json([result.as_dict() for result in results])
+        else:
+            for result in results:
+                print(f"[{result.status}] {result.item_id}: {result.path}")
+            print("Voice configuration updated automatically.")
+        return 0
+    raise UsageError("Choose a model command: setup, list.")
+
+
+def _handle_voice(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    command = args.voice_command or "status"
+    if command == "status":
+        payload = {
+            "stt": orchestrator.stt.status(),
+            "listener": orchestrator.listener.status(),
+            "tts": MultiVoiceTTS.from_settings(orchestrator.settings).status(),
+            "wake_words": list(orchestrator.settings.wake_words),
+        }
+        if args.json:
+            _print_json(payload)
+        else:
+            print("MAHI voice")
+            print("=" * 60)
+            print(f"wake words : {', '.join(payload['wake_words'])}")
+            print(f"stt        : {payload['stt'].get('backend')} (available={payload['stt'].get('available')})")
+            print(f"listener   : available={payload['listener'].get('available')}")
+            audio = payload["listener"].get("audio", {})
+            print(f"microphone : {audio.get('detail') or audio.get('backend') or 'not available'}")
+            print(f"tts        : {payload['tts'].get('languages') or 'not configured'}")
+            print("=" * 60)
+            print("Voice is optional. Text commands work without a microphone.")
+            if audio.get("hint"):
+                print(f"Microphone hint: {audio['hint']}")
+            if payload["tts"].get("hint"):
+                print(f"TTS hint: {payload['tts']['hint']}")
+        return 0
+    if command == "say":
+        text = " ".join(args.text).strip()
+        out = orchestrator.guard.resolve(
+            args.out or orchestrator.settings.output_dir / "voiceover.wav"
+        )
+        path = MultiVoiceTTS.from_settings(orchestrator.settings).synthesize(
+            text, out, language=args.language
+        )
+        if args.json:
+            _print_json({"path": str(path), "language": args.language})
+        else:
+            print(f"Voiceover: {path}")
+        return 0
+    if command == "transcribe":
+        audio = orchestrator.guard.resolve_input(args.audio)
+        stt = build_stt(orchestrator.settings)
+        if audio.suffix.lower() != ".wav" or stt.name == "vosk":
+            engine = orchestrator.build_engine()
+            converted = orchestrator.settings.data_dir / "stt-input.wav"
+            from app.voice.listener import convert_to_wav
+
+            audio = convert_to_wav(engine.tools.ffmpeg, audio, converted)
+        result = stt.transcribe(audio, args.language)
+        if args.json:
+            _print_json(result.as_dict())
+        else:
+            print(f"[{result.language}/{result.backend}] {result.text}")
+        return 0
+    if command == "setup":
+        service = SetupService(
+            orchestrator.settings,
+            dry_run=args.dry_run,
+            progress=_setup_progress(not args.json),
+        )
+        languages = _languages(args.language)
+        plan = service.plan(languages=languages)
+        if not args.json:
+            print(
+                f"Voice setup plan: {plan['count']} model file(s), about {plan['approx_mb']} MB, "
+                "plus vosk, sounddevice, and piper-tts packages."
+            )
+        if not args.yes and not args.dry_run:
+            _confirm("Install voice dependencies and download the local voice models now?", False)
+        report = service.run_voice_setup(
+            yes=True,
+            dependencies=not args.no_deps,
+            models=not args.no_models,
+            languages=languages,
+            test=args.test,
+        )
+        orchestrator.reload_settings()
+        if args.json:
+            _print_json(report)
+        else:
+            _print_setup_report(report)
+            if args.test and not args.dry_run:
+                print("Running the real microphone test...")
+                conversation = VoiceConversation(
+                    orchestrator, progress=lambda message: print(f"  {message}")
+                )
+                turn = conversation.from_microphone(seconds=5.0)
+                print(f"Transcript: {turn.transcript.get('text')}")
+                print(f"Response : {turn.response}")
+                print(f"Audio    : {turn.response_audio}")
+        return 0 if report["ok"] else 1
+    if command == "test":
+        conversation = VoiceConversation(
+            orchestrator,
+            progress=_setup_progress(not args.json),
+        )
+        if args.input:
+            audio = orchestrator.guard.resolve_input(args.input)
+            turn = conversation.from_audio(
+                audio,
+                language=args.language,
+                require_wake=not args.allow_no_wake,
+                speak=True,
+            )
+        else:
+            turn = conversation.from_microphone(
+                seconds=args.seconds,
+                language=args.language,
+                require_wake=not args.allow_no_wake,
+                speak=True,
+                keep_audio=args.keep_audio,
+            )
+        payload = turn.as_dict()
+        if args.json:
+            _print_json(payload)
+        else:
+            print("MAHI voice test")
+            print("=" * 60)
+            for step in payload["steps"]:
+                print(f"[{step['status']:<7}] {step['step']}: {step['detail']}")
+            print("=" * 60)
+            print(f"Transcript: {payload['transcript']['text']}")
+            print(f"Wake word : {payload['wake']['word'] if payload['wake'] else '-'}")
+            print(f"Command   : {payload['command']}")
+            print(f"Intent    : {payload['intent']}")
+            print(f"Response  : {payload['response']}")
+            print(f"Audio     : {payload['response_audio']}")
+            print("Result    : passed")
+        return 0
+    if command == "listen":
+        if args.seconds is not None:
+            orchestrator.listener.seconds = max(0.2, float(args.seconds))
+        if args.keep_audio:
+            orchestrator.listener.keep_audio = True
+        results = orchestrator.listener.run(
+            output_dir=orchestrator.settings.data_dir / "voice",
+            max_turns=None if args.continuous else max(1, args.turns),
+            require_wake=args.require_wake,
+        )
+        payload = [result.as_dict() for result in results]
+        if args.json:
+            _print_json(payload)
+        elif not payload:
+            print("No wake word detected.")
+        else:
+            for row in payload:
+                print(f"wake={row['wake']['word'] if row['wake'] else '-'} command={row['command']!r}")
+        return 0
+    raise UsageError("Choose a voice command: status, setup, test, say, transcribe, listen.")
+
+
+def _handle_images(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    generator = build_image_generator(orchestrator.settings)
+    if args.images_command == "status":
+        payload = generator.status() if generator else {
+            "backend": "disabled",
+            "available": False,
+            "hint": "Set images.enabled=true in config/config.toml.",
+        }
+        if args.json:
+            _print_json(payload)
+        else:
+            print(f"Image backend: {payload.get('backend')} (available={payload.get('available')})")
+            if payload.get("hint"):
+                print(f"Hint: {payload['hint']}")
+        return 0
+    if args.images_command == "verify":
+        if generator is None:
+            raise UsageError(
+                "Image generation is disabled.",
+                hint="Set images.enabled=true and configure ComfyUI or diffusers.",
+            )
+        out = orchestrator.guard.unique_path(
+            orchestrator.guard.resolve(
+                args.out or orchestrator.settings.output_dir / "image-verify.png"
+            )
+        )
+        image = generator.generate(args.prompt, out, width=512, height=512, seed=1234)
+        payload = image.as_dict()
+        if args.json:
+            _print_json(payload)
+        else:
+            print(f"Image verification passed: {image.path} ({image.provider}/{image.model})")
+        return 0
+    if args.images_command == "generate":
+        if generator is None:
+            raise UsageError("Image generation is disabled.", hint="Set images.enabled=true.")
+        prompt = " ".join(args.prompt).strip()
+        out = orchestrator.guard.resolve(
+            args.out or orchestrator.settings.output_dir / "generated.png"
+        )
+        image = generator.generate(
+            prompt,
+            out,
+            width=args.width,
+            height=args.height,
+            seed=args.seed,
+        )
+        if args.json:
+            _print_json(image.as_dict())
+        else:
+            print(f"Image: {image.path} ({image.provider}/{image.model})")
+        return 0
+    raise UsageError("Choose an images command: status, verify, generate.")
+
+
+def _handle_system(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    automation = orchestrator.automation
+    command = args.system_command or "status"
+    if command == "status":
+        payload = automation.status()
+        if args.json:
+            _print_json(payload)
+        else:
+            print(f"Platform: {payload['platform']}")
+            print(f"Apps    : {', '.join(payload['allowed_apps'])}")
+            print(f"Commands: {', '.join(payload['allowed_commands'])}")
+            print("Every command and file mutation needs --yes.")
+        return 0
+    if command == "open-app":
+        _confirm(f"Open app: {args.name} {' '.join(args.arg)}", args.yes)
+        result = automation.open_app(args.name, arguments=args.arg, confirm=True)
+        _print_json(result) if args.json else print(f"Opened {result['app']} (pid {result['pid']}).")
+        return 0
+    if command == "run":
+        argv = [part for part in args.argv if part != "--"]
+        if "--yes" in argv:
+            argv.remove("--yes")
+            args.yes = True
+        if "--json" in argv:
+            argv.remove("--json")
+            args.json = True
+        if not argv:
+            raise UsageError("Provide a command after 'system run'.")
+        _confirm(f"Run: {' '.join(argv)}", args.yes)
+        result = automation.run_command(argv, confirm=True)
+        if args.json:
+            _print_json(result.as_dict())
+        else:
+            print(result.stdout, end="")
+            if result.stderr:
+                print(result.stderr, end="", file=sys.stderr)
+        return 0 if result.returncode == 0 else 1
+    if command == "file":
+        if args.action == "list":
+            rows = automation.list_dir(args.source)
+            _print_json(rows) if args.json else [print(row["path"]) for row in rows]
+            return 0
+        _confirm(f"{args.action}: {args.source} -> {args.destination or ''}", args.yes)
+        if args.action == "copy":
+            if not args.destination:
+                raise UsageError("Copy needs a destination.")
+            path = automation.copy(args.source, args.destination, confirm=True)
+        elif args.action == "move":
+            if not args.destination:
+                raise UsageError("Move needs a destination.")
+            path = automation.move(args.source, args.destination, confirm=True)
+        else:
+            path = automation.delete(args.source, confirm=True)
+        _print_json({"path": str(path)}) if args.json else print(path)
+        return 0
+    raise UsageError("Choose a system command: status, open-app, run, file.")
+
+
+def _handle_browser(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    session = orchestrator.browser
+    if (args.browser_command or "status") == "status":
+        payload = session.status()
+        if args.json:
+            _print_json(payload)
+        else:
+            print(f"Browser backend: {payload['backend']} (available={payload['available']})")
+            if payload.get("hint"):
+                print(f"Hint: {payload['hint']}")
+        return 0
+    if args.browser_command == "screenshot":
+        session.headless = not args.headed
+        with session:
+            info = session.goto(args.url)
+            path = session.screenshot(args.out)
+        payload = {**info, "screenshot": str(path)}
+        _print_json(payload) if args.json else print(f"Screenshot: {path}")
+        return 0
+    raise UsageError("Choose a browser command: status, screenshot.")
+
+
+def _handle_memory(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    command = args.memory_command
+    if command in {None, "show"}:
+        payload = {
+            "notes": orchestrator.store.notes(task_id=args.task, limit=args.limit),
+            "events": orchestrator.store.events(task_id=args.task, limit=args.limit),
+            "long_term": [memory.as_dict() for memory in orchestrator.memory.list(limit=args.limit)],
+        }
+        if args.json:
+            _print_json(payload)
+        else:
+            print("Notes:")
+            for note in payload["notes"]:
+                print(f"  [{note['kind']}] {note['content'][:160]}")
+            print("Events:")
+            for event in payload["events"]:
+                print(f"  {event['created_at']} {event['event']}: {event['detail'] or ''}")
+            print("Long-term memory:")
+            for memory in payload["long_term"]:
+                print(f"  #{memory['id']} [{memory['kind']}] {memory['text']}")
+        return 0
+    if command == "remember":
+        memory = orchestrator.memory.remember(
+            " ".join(args.text), kind=args.kind, tags=args.tag
+        )
+        _print_json(memory.as_dict()) if args.json else print(f"Remembered #{memory.id}: {memory.text}")
+        return 0
+    if command == "recall":
+        rows = orchestrator.memory.recall(" ".join(args.query), limit=args.limit)
+        if args.json:
+            _print_json([memory.as_dict() for memory in rows])
+        elif not rows:
+            print("No matching long-term memory.")
+        else:
+            for memory in rows:
+                print(f"#{memory.id} [{memory.kind}] {memory.text}")
+        return 0
+    if command == "list":
+        rows = orchestrator.memory.list(limit=args.limit)
+        if args.json:
+            _print_json([memory.as_dict() for memory in rows])
+        else:
+            for memory in rows:
+                print(f"#{memory.id} [{memory.kind}] {memory.text}")
+        return 0
+    if command == "forget":
+        orchestrator.memory.forget(args.memory_id)
+        print(f"Forgot memory #{args.memory_id}.")
+        return 0
+    raise UsageError("Choose a memory command: show, remember, recall, list, forget.")
+
+
+def _handle_publish(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    _confirm(f"Publish task {args.task_id} through the configured webhook?", args.yes)
+    result = orchestrator.publish_task(args.task_id, platform=args.platform, note=args.note)
+    if args.json:
+        _print_json(result)
+    else:
+        print(f"Published {result['task_id']} to {result['platform']} via {result['endpoint']}")
+    return 0
+
+
+def _handle_gpu(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    status = hardware_status()
+    payload = status if (args.gpu_command or "status") == "status" else status["profile"]
+    if args.json:
+        _print_json(payload)
+    else:
+        gpu = status.get("gpu")
+        print(f"GPU  : {gpu['name'] if gpu else 'not detected'}")
+        if gpu:
+            print(f"VRAM : {gpu['memory_gb']} GB")
+        print(f"NVENC: {status['nvenc']}")
+        print(f"Video: {status['profile']['video_profile']} / {status['profile']['video_codec']}")
+        print(f"Image: {status['profile']['image']}")
+    return 0
+
+
 def _factory_intent(text: str) -> bool:
     lowered = text.lower()
     if re.search(r"\.(mp4|mov|mkv|avi|webm|m4v|mpg|mpeg)\b", lowered):
         return False
-    if not re.search(r"\b(reel|reels|short|shorts|video|factory)\b", lowered):
+    if not re.search(
+        r"\b(reel|reels|short|shorts|video|factory)\b|रील|वीडियो|शॉर्ट", lowered
+    ):
         return False
-    if not re.search(r"\b(create|make|generate|banao|banana|story|about|par)\b", lowered):
+    if not re.search(
+        r"\b(create|make|generate|banao|banana|story|about|par)\b|बनाओ|बनाना|के बारे में",
+        lowered,
+    ):
         return False
     settings = Settings.load()
     if settings.input_dir.is_dir():
@@ -808,23 +1565,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"MAHI {__version__}")
             return 0
 
-        if args.command == "voice":
-            settings = Settings.load()
-            report = check_voice_stack(settings.root)
-            if getattr(args, "json", False):
-                _print_json(report)
-            else:
-                print("Voice readiness (optional phase 7)")
-                print("=" * 60)
-                for component in report["components"]:
-                    marker = "[ok]  " if component["available"] else "[missing]"
-                    print(f"{marker} {component['name']}: {component['detail']}")
-                    if not component["available"]:
-                        print(f"          hint: {component['install_hint']}")
-                print("=" * 60)
-                print(report["note"])
-            return 0
-
         orchestrator = _orchestrator(quiet_progress=getattr(args, "json", False))
 
         if args.command == "doctor":
@@ -871,6 +1611,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "assets":
             return _handle_assets(args, orchestrator)
 
+        if args.command == "check-update":
+            return _handle_check_update(args, orchestrator)
+
+        if args.command == "update":
+            return _handle_update(args, orchestrator)
+
+        if args.command == "setup":
+            return _handle_setup(args, orchestrator)
+
+        if args.command == "model":
+            return _handle_model(args, orchestrator)
+
         if args.command == "dashboard":
             from app.ui.dashboard import run_dashboard
 
@@ -891,20 +1643,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _handle_video(args, orchestrator)
 
         if args.command == "memory":
-            payload = {
-                "notes": orchestrator.store.notes(task_id=args.task, limit=args.limit),
-                "events": orchestrator.store.events(task_id=args.task, limit=args.limit),
-            }
-            if args.json:
-                _print_json(payload)
-            else:
-                print("Notes:")
-                for note in payload["notes"]:
-                    print(f"  [{note['kind']}] {note['content'][:160]}")
-                print("Events:")
-                for event in payload["events"]:
-                    print(f"  {event['created_at']} {event['event']}: {event['detail'] or ''}")
-            return 0
+            return _handle_memory(args, orchestrator)
+
+        if args.command == "voice":
+            return _handle_voice(args, orchestrator)
+
+        if args.command == "images":
+            return _handle_images(args, orchestrator)
+
+        if args.command == "system":
+            return _handle_system(args, orchestrator)
+
+        if args.command == "browser":
+            return _handle_browser(args, orchestrator)
+
+        if args.command == "publish":
+            return _handle_publish(args, orchestrator)
+
+        if args.command == "gpu":
+            return _handle_gpu(args, orchestrator)
 
         if args.command == "logs":
             path = orchestrator.settings.logs_dir / "mahi.log"

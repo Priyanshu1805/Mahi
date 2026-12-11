@@ -13,9 +13,9 @@ from app.memory.tasks import StepStatus, TaskStatus, TaskStore
 
 def test_migrations_are_idempotent(tmp_path: Path) -> None:
     db = Database(tmp_path / "mahi.db")
-    assert db.migrate() == 1
-    assert db.migrate() == 1
-    assert db.schema_version() == 1
+    assert db.migrate() == 2
+    assert db.migrate() == 2
+    assert db.schema_version() == 2
 
 
 def test_task_persists_across_reopen(tmp_path: Path) -> None:

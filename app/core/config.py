@@ -6,8 +6,9 @@ Core stays dependency-free (tomllib is stdlib on Python 3.11+).
 from __future__ import annotations
 
 import os
+import shutil
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from app.core.errors import UsageError
@@ -71,11 +72,74 @@ class Settings:
 
     piper_bin: str = ""
     piper_model: str = ""
+    piper_voices: tuple[tuple[str, str], ...] = ()
     tts_enabled: bool = True
+    wake_words: tuple[str, ...] = ("hey mahi", "mahi", "friday")
+    stt_backend: str = "auto"
+    stt_language: str = "auto"
+    vosk_model_en: str = ""
+    vosk_model_hi: str = ""
+    whisper_bin: str = ""
+    whisper_model: str = ""
+    listen_seconds: float = 6.0
+    voice_keep_audio: bool = False
 
+    image_enabled: bool = False
+    image_backend: str = "comfyui"
+    image_model: str = "sd_xl_base_1.0.safetensors"
+    comfyui_url: str = "http://127.0.0.1:8188"
+    comfyui_workflow: str = ""
+    image_width: int = 1080
+    image_height: int = 1920
+    image_steps: int = 24
+    image_timeout_s: int = 600
+    diffusers_model: str = ""
+    image_device: str = "cuda"
+    image_dtype: str = "float16"
+
+    allowed_apps: tuple[str, ...] = (
+        "notepad",
+        "calc",
+        "explorer",
+        "cmd",
+        "powershell",
+        "code",
+        "chrome",
+        "msedge",
+    )
+    allowed_commands: tuple[str, ...] = (
+        "python",
+        "py",
+        "ffmpeg",
+        "ffprobe",
+        "notepad",
+        "calc",
+        "explorer",
+        "cmd",
+        "powershell",
+        "code",
+    )
+    automation_timeout_s: int = 120
+    browser_headless: bool = True
+
+    publish_enabled: bool = False
+    publish_webhook_url: str = ""
+    publish_token: str = ""
+    publish_timeout_s: int = 300
+
+    gpu_profile: str = "rtx3050"
+    video_codec: str = "libx264"
     factory_duration_s: float = 30.0
-    factory_max_scenes: int = 8
+    factory_max_scenes: int = 20
     font_file: str = ""
+
+    update_enabled: bool = True
+    update_remote: str = "origin"
+    update_branch: str = "main"
+    update_backup_dir: Path | None = None
+    update_backup_keep: int = 5
+    update_upgrade_dependencies: bool = True
+    update_require_clean: bool = True
 
     def ensure_dirs(self) -> None:
         for path in (self.input_dir, self.output_dir, self.data_dir, self.logs_dir):
@@ -99,6 +163,13 @@ class Settings:
             "asset_library_dir": str(self.asset_library_dir or ""),
             "asset_cache_dir": str(self.asset_cache_dir or ""),
             "asset_providers": ",".join(self.asset_providers),
+            "stt_backend": self.stt_backend,
+            "image_backend": self.image_backend if self.image_enabled else "disabled",
+            "gpu_profile": self.gpu_profile,
+            "video_codec": self.video_codec,
+            "update_remote": self.update_remote,
+            "update_branch": self.update_branch,
+            "update_backup_dir": str(self.update_backup_dir or ""),
         }
 
     @classmethod
@@ -110,6 +181,9 @@ class Settings:
         project_root = Path(
             root or os.environ.get("MAHI_HOME") or PROJECT_ROOT
         ).expanduser().resolve()
+        from app.setup.env_file import apply_env_file
+
+        apply_env_file(project_root / ".env")
         cfg_path = Path(
             config_file
             or os.environ.get("MAHI_CONFIG")
@@ -134,6 +208,11 @@ class Settings:
         assets_cfg = raw.get("assets", {})
         voice_cfg = raw.get("voice", {})
         factory_cfg = raw.get("factory", {})
+        images_cfg = raw.get("images", {})
+        automation_cfg = raw.get("automation", {})
+        publishing_cfg = raw.get("publishing", {})
+        system_cfg = raw.get("system", {})
+        update_cfg = raw.get("update", {})
 
         def resolve_dir(value: str, fallback: str) -> Path:
             candidate = Path(value or fallback).expanduser()
@@ -175,6 +254,9 @@ class Settings:
         low_memory = _env_bool("MAHI_LOW_MEMORY")
         if low_memory is None:
             low_memory = bool(app_cfg.get("low_memory", True))
+        keep_audio = _env_bool("MAHI_VOICE_KEEP_AUDIO")
+        if keep_audio is None:
+            keep_audio = bool(voice_cfg.get("keep_audio", False))
         settings = cls(
             root=project_root,
             input_dir=input_dir,
@@ -227,11 +309,131 @@ class Settings:
             piper_bin=os.environ.get("MAHI_PIPER_BIN") or str(voice_cfg.get("piper_bin", "")),
             piper_model=os.environ.get("MAHI_PIPER_MODEL")
             or str(voice_cfg.get("piper_model", "")),
+            piper_voices=tuple(
+                (str(lang).strip().lower(), str(path).strip())
+                for lang, path in (voice_cfg.get("models") or {}).items()
+                if str(path).strip()
+            ),
             tts_enabled=bool(voice_cfg.get("tts_enabled", True)),
+            wake_words=tuple(
+                str(word).strip().lower()
+                for word in voice_cfg.get("wake_words", ["hey mahi", "mahi", "friday"])
+                if str(word).strip()
+            ),
+            stt_backend=str(
+                os.environ.get("MAHI_STT_BACKEND") or voice_cfg.get("stt_backend", "auto")
+            ).lower(),
+            stt_language=str(
+                os.environ.get("MAHI_STT_LANGUAGE") or voice_cfg.get("language", "auto")
+            ).lower(),
+            vosk_model_en=str(
+                os.environ.get("MAHI_VOSK_MODEL_EN") or voice_cfg.get("vosk_model_en", "")
+            ),
+            vosk_model_hi=str(
+                os.environ.get("MAHI_VOSK_MODEL_HI") or voice_cfg.get("vosk_model_hi", "")
+            ),
+            whisper_bin=str(
+                os.environ.get("MAHI_WHISPER_BIN") or voice_cfg.get("whisper_bin", "")
+            ),
+            whisper_model=str(
+                os.environ.get("MAHI_WHISPER_MODEL") or voice_cfg.get("whisper_model", "")
+            ),
+            listen_seconds=float(voice_cfg.get("listen_seconds", 6)),
+            voice_keep_audio=keep_audio,
+            image_enabled=bool(images_cfg.get("enabled", False)),
+            image_backend=str(
+                os.environ.get("MAHI_IMAGE_BACKEND") or images_cfg.get("backend", "comfyui")
+            ).lower(),
+            image_model=str(images_cfg.get("model", "sd_xl_base_1.0.safetensors")),
+            comfyui_url=str(
+                os.environ.get("MAHI_COMFYUI_URL")
+                or images_cfg.get("comfyui_url", "http://127.0.0.1:8188")
+            ).rstrip("/"),
+            comfyui_workflow=str(images_cfg.get("comfyui_workflow", "")),
+            image_width=max(256, int(images_cfg.get("width", 1080))),
+            image_height=max(256, int(images_cfg.get("height", 1920))),
+            image_steps=max(1, int(images_cfg.get("steps", 24))),
+            image_timeout_s=max(30, int(images_cfg.get("timeout_seconds", 600))),
+            diffusers_model=str(images_cfg.get("diffusers_model", "")),
+            image_device=str(images_cfg.get("device", "cuda")),
+            image_dtype=str(images_cfg.get("dtype", "float16")),
+            allowed_apps=tuple(
+                str(item).strip().lower()
+                for item in automation_cfg.get(
+                    "allowed_apps",
+                    ["notepad", "calc", "explorer", "cmd", "powershell", "code", "chrome", "msedge"],
+                )
+                if str(item).strip()
+            ),
+            allowed_commands=tuple(
+                str(item).strip().lower()
+                for item in automation_cfg.get(
+                    "allowed_commands",
+                    ["python", "py", "ffmpeg", "ffprobe", "notepad", "calc", "explorer", "cmd", "powershell", "code"],
+                )
+                if str(item).strip()
+            ),
+            automation_timeout_s=max(1, int(automation_cfg.get("timeout_seconds", 120))),
+            browser_headless=bool(automation_cfg.get("browser_headless", True)),
+            publish_enabled=bool(publishing_cfg.get("enabled", False)),
+            publish_webhook_url=str(
+                os.environ.get("MAHI_PUBLISH_WEBHOOK")
+                or publishing_cfg.get("webhook_url", "")
+            ),
+            publish_token=str(
+                os.environ.get("MAHI_PUBLISH_TOKEN") or publishing_cfg.get("token", "")
+            ),
+            publish_timeout_s=max(10, int(publishing_cfg.get("timeout_seconds", 300))),
+            gpu_profile=str(system_cfg.get("gpu_profile", "rtx3050")),
+            video_codec=str(
+                os.environ.get("MAHI_VIDEO_CODEC") or video.get("codec", "libx264")
+            ),
             factory_duration_s=float(factory_cfg.get("duration_seconds", 30)),
-            factory_max_scenes=max(2, int(factory_cfg.get("max_scenes", 8))),
+            factory_max_scenes=max(2, int(factory_cfg.get("max_scenes", 20))),
             font_file=os.environ.get("MAHI_FONT_FILE")
             or str(video.get("font_file", "")),
+            update_enabled=bool(update_cfg.get("enabled", True)),
+            update_remote=str(
+                os.environ.get("MAHI_UPDATE_REMOTE")
+                or update_cfg.get("remote", "origin")
+            ),
+            update_branch=str(
+                os.environ.get("MAHI_UPDATE_BRANCH")
+                or update_cfg.get("branch", "main")
+            ),
+            update_backup_dir=resolve_dir(
+                os.environ.get("MAHI_UPDATE_BACKUP_DIR")
+                or str(update_cfg.get("backup_dir", "data/backups")),
+                "data/backups",
+            ),
+            update_backup_keep=max(1, int(update_cfg.get("backup_keep", 5))),
+            update_upgrade_dependencies=bool(update_cfg.get("upgrade_dependencies", True)),
+            update_require_clean=bool(update_cfg.get("require_clean_tree", True)),
+        )
+
+        def rooted(value: str) -> str:
+            if not value.strip():
+                return value
+            path = Path(value).expanduser()
+            if path.is_absolute():
+                return str(path)
+            if shutil.which(value):
+                return value
+            return str(project_root / path)
+
+        settings = replace(
+            settings,
+            piper_bin=rooted(settings.piper_bin),
+            piper_model=rooted(settings.piper_model),
+            piper_voices=tuple(
+                (language, rooted(path)) for language, path in settings.piper_voices
+            ),
+            vosk_model_en=rooted(settings.vosk_model_en),
+            vosk_model_hi=rooted(settings.vosk_model_hi),
+            whisper_bin=rooted(settings.whisper_bin),
+            whisper_model=rooted(settings.whisper_model),
+            comfyui_workflow=rooted(settings.comfyui_workflow),
+            font_file=rooted(settings.font_file),
         )
         settings.ensure_dirs()
         return settings

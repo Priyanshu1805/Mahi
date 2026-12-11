@@ -12,11 +12,18 @@ from typing import Any
 
 from app.agents.runner import AgentRunner
 from app.assets.library import MEDIA_EXTENSIONS
-from app.assets.models import ChosenAsset
+from app.assets.models import AssetSelection, ChosenAsset
 from app.assets.service import AssetService
 from app.core.config import Settings
-from app.core.errors import ApprovalRequired, MahiError, TaskStateError, TtsError
+from app.core.errors import (
+    ApprovalRequired,
+    MahiError,
+    TaskStateError,
+    TtsError,
+    UsageError,
+)
 from app.core.logging_setup import task_logger
+from app.images.base import ImageGenerator
 from app.integrations.export import ExportPackager
 from app.memory.tasks import StepStatus, Task, TaskStatus, TaskStore
 from app.security.paths import PathGuard
@@ -25,7 +32,7 @@ from app.video.ffmpeg import FFmpegEngine
 from app.video.profiles import get_profile
 from app.video.scenes import SceneRenderer, find_font
 from app.video.subtitles import build_cues, write_srt
-from app.voice.tts import PiperTTS
+from app.voice.tts import MultiVoiceTTS
 from app.workflows.content_pipeline import PipelineOutcome
 
 FACTORY_STEPS: tuple[tuple[int, str, str | None], ...] = (
@@ -45,11 +52,12 @@ FACTORY_STEPS: tuple[tuple[int, str, str | None], ...] = (
 
 FACTORY_WILL_NOT_DO = [
     "Live web research (the factory uses the story prompt and supplied notes only)",
-    "Generative video or image models (text cards are used when no asset exists)",
+    "Generative video (AI images are optional and require FLUX/SDXL or ComfyUI)",
     "Audio transcription (captions come from the script)",
-    "Automatic social-media publishing (manual upload only)",
-    "Wake-word or continuous listening (voice input is not implemented)",
-    "Running model inference and video rendering at the same time",
+    "Automatic social-media publishing without a configured webhook",
+    "Wake-word or continuous listening inside the factory (the voice CLI is separate)",
+    "Icons8, YouTube Search, Coqui TTS, or openWakeWord (not bundled)",
+    "Running model inference (LLM, STT, or images) and video rendering at the same time",
 ]
 
 
@@ -64,6 +72,8 @@ class FactoryOptions:
     remote_assets: bool = True
     max_scenes: int | None = None
     burn_captions: bool = True
+    generate_images: bool = False
+    image_model: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -76,6 +86,8 @@ class FactoryOptions:
             "remote_assets": self.remote_assets,
             "max_scenes": self.max_scenes,
             "burn_captions": self.burn_captions,
+            "generate_images": self.generate_images,
+            "image_model": self.image_model,
         }
 
     @classmethod
@@ -90,6 +102,8 @@ class FactoryOptions:
             remote_assets=bool(data.get("remote_assets", True)),
             max_scenes=data.get("max_scenes"),
             burn_captions=bool(data.get("burn_captions", True)),
+            generate_images=bool(data.get("generate_images", False)),
+            image_model=str(data.get("image_model") or ""),
         )
 
 
@@ -120,7 +134,7 @@ def _truncate(text: str, limit: int) -> str:
 
 
 def _hashtags(text: str, limit: int = 5) -> list[str]:
-    words = re.findall(r"[a-zA-Z]{4,}", text.lower())
+    words = re.findall(r"[a-zA-Z\u0900-\u097F]{4,}", text.lower())
     seen: list[str] = []
     for word in words:
         if word in {"this", "that", "with", "your", "from", "what", "when", "have", "into", "reel", "video"}:
@@ -134,7 +148,7 @@ def _hashtags(text: str, limit: int = 5) -> list[str]:
 
 
 def _split_sentences(text: str) -> list[str]:
-    return [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+    return [part.strip() for part in re.split(r"(?<=[.!?।])\s+", text) if part.strip()]
 
 
 def normalise_scenes(
@@ -143,17 +157,25 @@ def normalise_scenes(
     max_scenes: int,
     narration: str,
 ) -> tuple[list[dict[str, Any]], str | None]:
+    max_scenes = max(1, int(max_scenes))
+    target_duration = max(1.0, float(target_duration))
     cleaned: list[dict[str, Any]] = []
     for position, item in enumerate(raw, start=1):
+        if not isinstance(item, dict):
+            continue
         try:
             duration = float(item.get("duration_seconds") or 0)
         except (TypeError, ValueError):
             continue
         if duration < 0.5:
             continue
+        try:
+            index = int(item.get("index") or position)
+        except (TypeError, ValueError):
+            index = position
         cleaned.append(
             {
-                "index": int(item.get("index") or position),
+                "index": index,
                 "duration_seconds": duration,
                 "visual": str(item.get("visual") or ""),
                 "on_screen_text": str(item.get("on_screen_text") or ""),
@@ -163,6 +185,7 @@ def normalise_scenes(
     cleaned.sort(key=lambda scene: scene["index"])
 
     split_note: str | None = None
+    split_from_single = False
     if len(cleaned) <= 1 and narration.strip():
         sentences = _split_sentences(narration)
         if len(sentences) >= 2:
@@ -182,22 +205,31 @@ def normalise_scenes(
                         "narration_excerpt": text,
                     }
                 )
-            split_note = (
-                "The storyboard returned one scene, so MAHI split the narration into "
-                f"{len(cleaned)} text-card scenes."
-            )
+            split_from_single = True
 
     if not cleaned:
         return [], "No usable scenes were produced."
-    cleaned = cleaned[:max_scenes]
+    min_duration = 0.8
+    max_by_duration = max(1, int(target_duration // min_duration))
+    cleaned = cleaned[: min(max_scenes, max_by_duration)]
+    if split_from_single:
+        split_note = (
+            "The storyboard returned one scene, so MAHI split the narration into "
+            f"{len(cleaned)} text-card scenes."
+        )
     weights = [scene["duration_seconds"] for scene in cleaned]
     total = sum(weights) or float(len(cleaned))
-    durations = [max(0.8, target_duration * weight / total) for weight in weights]
-    scale = target_duration / sum(durations)
-    durations = [round(duration * scale, 3) for duration in durations]
-    durations[-1] = round(target_duration - sum(durations[:-1]), 3)
-    for scene, duration in zip(cleaned, durations, strict=True):
-        scene["duration_seconds"] = max(0.8, duration)
+    remaining = target_duration
+    for position, (scene, weight) in enumerate(zip(cleaned, weights, strict=True)):
+        scenes_left = len(cleaned) - position
+        if scenes_left == 1:
+            duration = remaining
+        else:
+            proportional = target_duration * weight / total
+            duration = max(min_duration, proportional)
+            duration = min(duration, remaining - min_duration * (scenes_left - 1))
+            remaining -= duration
+        scene["duration_seconds"] = round(max(min_duration, duration), 3)
     return cleaned, split_note
 
 
@@ -214,6 +246,7 @@ class FactoryPipeline:
         packager: ExportPackager | None = None,
         packager_factory: Callable[[], ExportPackager] | None = None,
         asset_service: AssetService | None = None,
+        image_generator: ImageGenerator | None = None,
         progress: Callable[[str], None] | None = None,
     ) -> None:
         self.settings = settings
@@ -225,6 +258,7 @@ class FactoryPipeline:
         self.packager = packager
         self._packager_factory = packager_factory
         self.asset_service = asset_service
+        self.image_generator = image_generator
         self._progress = progress or (lambda _message: None)
 
     # -------------------------------------------------------------- public
@@ -240,6 +274,7 @@ class FactoryPipeline:
         )
         if not effective.story:
             effective.story = task.command
+        self.validate_options(effective)
         if task.status == TaskStatus.QUEUED:
             self.store.set_status(task_id, TaskStatus.RUNNING)
         return self._execute(task_id, effective)
@@ -259,9 +294,28 @@ class FactoryPipeline:
         )
         if not options.story:
             options.story = task.command
+        self.validate_options(options)
         if task.status == TaskStatus.WAITING_FOR_APPROVAL:
             self.store.set_status(task_id, TaskStatus.RUNNING)
         return self._execute(task_id, options)
+
+    @staticmethod
+    def validate_options(options: FactoryOptions) -> None:
+        get_profile(options.profile)
+        if options.duration_s is not None:
+            try:
+                options.duration_s = float(options.duration_s)
+            except (TypeError, ValueError) as exc:
+                raise UsageError("Duration must be a number of seconds.") from exc
+            if not math.isfinite(options.duration_s) or options.duration_s < 1:
+                raise UsageError("Duration must be a finite number of seconds (at least 1).")
+        if options.max_scenes is not None:
+            try:
+                options.max_scenes = int(options.max_scenes)
+            except (TypeError, ValueError) as exc:
+                raise UsageError("Max scenes must be a whole number.") from exc
+            if options.max_scenes < 1:
+                raise UsageError("Max scenes must be at least 1.")
 
     # ------------------------------------------------------------- internal
     def _execute(self, task_id: str, options: FactoryOptions) -> PipelineOutcome:
@@ -315,6 +369,14 @@ class FactoryPipeline:
                 self.store.add_event(task_id, "error", "factory_failed", exc.message)
                 self._finalise(ctx, failed=True, error=exc.message)
                 raise
+            except Exception as exc:
+                message = f"{type(exc).__name__}: {exc}"
+                log.exception("step %d %s crashed", index, name)
+                self.store.finish_step(step_id, StepStatus.FAILED, error=message)
+                self.store.set_status(task_id, TaskStatus.FAILED, error=message)
+                self.store.add_event(task_id, "error", "factory_failed", message)
+                self._finalise(ctx, failed=True, error=message)
+                raise MahiError(f"Factory step {index} ({name}) failed: {message}") from exc
 
             if index == 11:
                 return self._pause_for_approval(ctx)
@@ -420,10 +482,19 @@ class FactoryPipeline:
             limitations.append("Remote stock assets are disabled for this task.")
         if not (self.settings.tts_enabled and ctx.options.voice):
             limitations.append("Voiceover is disabled for this task; the reel will be silent with captions.")
-        elif not PiperTTS.from_settings(self.settings).available:
+        elif not MultiVoiceTTS.from_settings(self.settings).available:
             limitations.append(
                 "Piper TTS is not configured; the reel will be silent with captions."
             )
+        if ctx.options.generate_images:
+            if self.image_generator is None:
+                limitations.append(
+                    "AI image generation was requested but no image backend is configured."
+                )
+            elif not self.image_generator.available:
+                limitations.append(
+                    "AI image generation was requested but the backend is not ready."
+                )
         if find_font(self.settings.font_file) is None:
             limitations.append(
                 "No usable font was found; text cards will render without on-screen text."
@@ -463,6 +534,7 @@ class FactoryPipeline:
             },
             task_id=ctx.task.id,
             context="Write a short social video script for the story. Return JSON only.",
+            num_predict=768,
         )
         return result.output
 
@@ -472,7 +544,13 @@ class FactoryPipeline:
             "A11",
             {"script": narration, "duration_seconds": float(max(5, ctx.duration_s))},
             task_id=ctx.task.id,
-            context="Create one visual scene per beat. Keep every scene filmable with stock footage or a text card.",
+            context=(
+                "Create one visual scene per beat. Keep every scene filmable with stock "
+                "footage or a text card. Write the visual field in English so stock search "
+                "works; keep narration and on-screen text in the story language. "
+                f"Return at most {ctx.options.max_scenes or self.settings.factory_max_scenes} scenes."
+            ),
+            num_predict=1200,
         )
         scenes, split_note = normalise_scenes(
             result.output.get("scenes") or [],
@@ -504,7 +582,11 @@ class FactoryPipeline:
                 "available_assets": available or ["none"],
             },
             task_id=ctx.task.id,
-            context="Describe the exact stock footage or image needed for each scene. Do not invent file names.",
+            context=(
+                "Describe the exact stock footage or image needed for each scene in English. "
+                "Do not invent file names."
+            ),
+            num_predict=900,
         )
         return result.output
 
@@ -521,16 +603,88 @@ class FactoryPipeline:
             ctx.task_dir,
             max_downloads=self.settings.asset_downloads_per_task,
         )
-        ctx.assets = list(selection.assets)
-        ctx.attribution = selection.attribution_path
+        assets = list(selection.assets)
+        providers_used = set(selection.providers_used)
+        cards = selection.cards
+        if ctx.options.generate_images and self.image_generator is not None:
+            assets, cards = self._generate_images(ctx, assets, cards)
+            if any(asset.provider == self.image_generator.name for asset in assets):
+                providers_used.add(self.image_generator.name)
+            ctx.attribution = service.write_attribution(ctx.task_dir, assets)
+        ctx.assets = assets
+        ctx.attribution = ctx.attribution or selection.attribution_path
         for limitation in selection.limitations:
             self._add_limitation(ctx, limitation)
-        return selection.as_dict()
+        result = AssetSelection(
+            assets=tuple(assets),
+            limitations=tuple(selection.limitations),
+            downloads=selection.downloads,
+            cards=cards,
+            attribution_path=selection.attribution_path,
+            providers_used=tuple(sorted(providers_used)),
+        ).as_dict()
+        return result
+
+    def _generate_images(
+        self, ctx: _Context, assets: list[ChosenAsset], cards: int
+    ) -> tuple[list[ChosenAsset], int]:
+        assert self.image_generator is not None
+        if not self.image_generator.available:
+            self._add_limitation(
+                ctx,
+                "AI image generation was requested, but the local image backend is not ready; "
+                "text cards were kept.",
+            )
+            return assets, cards
+        generated_dir = ctx.task_dir / "generated"
+        updated: list[ChosenAsset] = []
+        for asset in assets:
+            if asset.kind != "card":
+                updated.append(asset)
+                continue
+            scene = next(
+                (item for item in ctx.scenes if int(item["index"]) == asset.scene_index), {}
+            )
+            prompt = (
+                ctx.descriptions.get(asset.scene_index)
+                or str(scene.get("visual") or "")
+                or asset.fallback_text
+            )
+            output = generated_dir / f"scene-{asset.scene_index:02d}.png"
+            try:
+                image = self.image_generator.generate(
+                    prompt,
+                    output,
+                    seed=1000 + asset.scene_index,
+                )
+            except MahiError as exc:
+                self._add_limitation(
+                    ctx,
+                    f"AI image generation failed for scene {asset.scene_index}: {exc.message}",
+                )
+                updated.append(asset)
+                continue
+            self._progress(f"generated {image.provider} image for scene {asset.scene_index}")
+            updated.append(
+                ChosenAsset(
+                    scene_index=asset.scene_index,
+                    kind="image",
+                    path=image.path,
+                    provider=image.provider,
+                    page_url="",
+                    author="local AI model",
+                    license="generated locally",
+                    query=prompt,
+                    fallback_text=asset.fallback_text,
+                )
+            )
+            cards = max(0, cards - 1)
+        return updated, cards
 
     def _step_voiceover(self, ctx: _Context) -> dict[str, Any]:
         narration = str(ctx.outputs[2].get("narration") or "")
         enabled = bool(self.settings.tts_enabled and ctx.options.voice)
-        tts = PiperTTS.from_settings(self.settings)
+        tts = MultiVoiceTTS.from_settings(self.settings)
         available = enabled and tts.available
 
         def executor(_payload: dict[str, Any]) -> dict[str, Any]:
@@ -546,8 +700,10 @@ class FactoryPipeline:
                     "tts_status": "unavailable",
                     "notes": "Piper TTS is not configured; no audio was generated.",
                 }
+            target = ctx.task_dir / "voiceover.wav"
+            target.unlink(missing_ok=True)
             try:
-                path = tts.synthesize(narration, ctx.task_dir / "voiceover.wav")
+                path = tts.synthesize(narration, target, language="auto")
             except TtsError as exc:
                 return {
                     "voiceover_script": narration,
@@ -612,6 +768,16 @@ class FactoryPipeline:
         renderer = SceneRenderer(engine, font_file=self.settings.font_file)
         scene_dir = ctx.task_dir / "scenes"
         scene_dir.mkdir(parents=True, exist_ok=True)
+        for stale in [*scene_dir.glob("scene-*.mp4"), ctx.task_dir / "reel-silent.mp4",
+                      ctx.task_dir / "reel-voiced.mp4", ctx.task_dir / "draft.mp4"]:
+            stale.unlink(missing_ok=True)
+        scene_total = sum(float(scene.get("duration_seconds") or 0) for scene in ctx.scenes)
+        if ctx.voiceover_path is not None and ctx.voiceover_duration > scene_total + 0.25 and scene_total > 0:
+            factor = ctx.voiceover_duration / scene_total
+            for scene in ctx.scenes:
+                scene["duration_seconds"] = round(
+                    float(scene.get("duration_seconds") or 0) * factor, 3
+                )
         by_index = {asset.scene_index: asset for asset in ctx.assets}
         scene_files: list[Path] = []
         scene_info: list[dict[str, Any]] = []

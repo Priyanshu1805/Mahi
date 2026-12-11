@@ -78,3 +78,14 @@ def test_vtt_output() -> None:
     assert vtt.startswith("WEBVTT")
     assert "-->" in vtt
     assert "," not in vtt.split("\n")[2]
+
+
+def test_cues_fit_short_duration_with_long_script() -> None:
+    script = " ".join(["This is a fairly long narration line."] * 12)
+    cues = build_cues(script, 1.5)
+    assert cues[0].start_s == 0.0
+    assert cues[-1].end_s == 1.5
+    for cue in cues:
+        assert cue.end_s > cue.start_s
+    for previous, current in itertools.pairwise(cues):
+        assert current.start_s >= previous.end_s

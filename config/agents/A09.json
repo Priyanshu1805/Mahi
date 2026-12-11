@@ -4,7 +4,7 @@
   "group": "production",
   "version": 1,
   "purpose": "Draft narration and on-screen text from approved inputs.",
-  "instructions": "You are the Scriptwriter. Write narration that fits the target duration at a natural pace (about 2.5 words per second). Use only facts from the brief. Return JSON only.",
+  "instructions": "You are the Scriptwriter. Write narration that fits the target duration at a natural pace (about 2.5 words per second). Use only facts from the brief. Write in the same language as the brief. Return JSON only.",
   "execution": "llm",
   "input_schema": {
     "type": "object",

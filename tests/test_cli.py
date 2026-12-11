@@ -246,8 +246,9 @@ def test_voice_status_is_honest(cli_home) -> None:
     result = run_cli(env, "voice", "status", "--json")
     assert result.returncode == 0
     payload = json.loads(result.stdout)
-    assert payload["phase"] == "phase_7_optional"
-    assert isinstance(payload["push_to_talk_ready"], bool)
+    assert payload["wake_words"] == ["hey mahi", "mahi", "friday"]
+    assert isinstance(payload["stt"]["available"], bool)
+    assert isinstance(payload["listener"]["available"], bool)
 
 
 def test_task_cancel_through_cli(cli_home) -> None:
@@ -257,3 +258,110 @@ def test_task_cancel_through_cli(cli_home) -> None:
     cancelled = run_cli(env, "task", "cancel", task_id)
     assert cancelled.returncode == 0
     assert "cancelled" in cancelled.stdout
+
+
+def test_cli_memory_gpu_and_status_panels(cli_home) -> None:
+    _home, env = cli_home
+    remembered = run_cli(env, "memory", "remember", "Prefers Hindi voice", "--json")
+    assert remembered.returncode == 0, remembered.stderr
+    memory_id = json.loads(remembered.stdout)["id"]
+    recalled = run_cli(env, "memory", "recall", "Hindi", "--json")
+    assert recalled.returncode == 0
+    assert any(row["id"] == memory_id for row in json.loads(recalled.stdout))
+    forgotten = run_cli(env, "memory", "forget", str(memory_id))
+    assert forgotten.returncode == 0
+
+    gpu = run_cli(env, "gpu", "status", "--json")
+    assert gpu.returncode == 0
+    assert "profile" in json.loads(gpu.stdout)
+    system = run_cli(env, "system", "status", "--json")
+    assert system.returncode == 0
+    assert "allowed_apps" in json.loads(system.stdout)
+    images = run_cli(env, "images", "status", "--json")
+    assert images.returncode == 0
+    assert json.loads(images.stdout)["available"] is False
+    browser = run_cli(env, "browser", "status", "--json")
+    assert browser.returncode == 0
+    assert json.loads(browser.stdout)["backend"] == "playwright"
+
+
+def test_cli_schedule_publish_requires_exactly_one_command(cli_home) -> None:
+    _home, env = cli_home
+    bad = run_cli(env, "schedule", "add", "bad", "--daily", "10:00")
+    assert bad.returncode != 0
+    added = run_cli(env, "schedule", "add", "publish-job", "--publish", "T123", "--daily", "10:00")
+    assert added.returncode == 0, added.stderr
+    listed = run_cli(env, "schedule", "list", "--json")
+    assert any(job["name"] == "publish-job" for job in json.loads(listed.stdout))
+    run_cli(env, "schedule", "remove", "publish-job")
+
+
+def test_cli_publish_without_webhook_fails_cleanly(cli_home) -> None:
+    _home, env = cli_home
+    result = run_cli(env, "publish", "T-missing", "--yes")
+    assert result.returncode != 0
+    assert any(
+        text in result.stderr for text in ("not completed", "not configured", "Unknown task")
+    )
+
+
+def test_cli_system_run_and_file_copy(cli_home) -> None:
+    home, env = cli_home
+    (home / "input" / "note.txt").write_text("hello", encoding="utf-8")
+    copied = run_cli(env, "system", "file", "copy", "input/note.txt", "output/note.txt", "--yes")
+    assert copied.returncode == 0, copied.stderr
+    assert (home / "output" / "note.txt").read_text(encoding="utf-8") == "hello"
+    result = run_cli(env, "system", "run", "--yes", "python", "-c", "print('cli-ok')")
+    assert result.returncode == 0, result.stderr
+    assert "cli-ok" in result.stdout
+
+
+def test_setup_dry_run_and_model_catalog(cli_home) -> None:
+    _home, env = cli_home
+    setup = run_cli(env, "setup", "--dry-run", "--no-system", "--json")
+    assert setup.returncode == 0, setup.stdout + setup.stderr
+    payload = json.loads(setup.stdout)
+    assert payload["ok"] is True
+    assert payload["dry_run"] is True
+    assert any(step["action"] == "vosk-en" for step in payload["steps"])
+
+    catalog = run_cli(env, "model", "list", "--json")
+    assert catalog.returncode == 0
+    plan = json.loads(catalog.stdout)
+    assert plan["count"] >= 8
+    assert plan["approx_mb"] > 300
+
+
+def test_voice_setup_dry_run_does_not_download(cli_home) -> None:
+    home, env = cli_home
+    result = run_cli(env, "voice", "setup", "--dry-run", "--json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is True
+    assert any(step["action"] == "voice" for step in payload["steps"])
+    assert not (home / "models").exists()
+
+
+def test_model_setup_dry_run_reports_plan(cli_home) -> None:
+    _home, env = cli_home
+    result = run_cli(env, "model", "setup", "--dry-run", "--json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = json.loads(result.stdout)
+    assert rows
+    assert all(row["status"] == "planned" for row in rows)
+
+
+def test_images_verify_reports_disabled_backend(cli_home) -> None:
+    _home, env = cli_home
+    result = run_cli(env, "images", "verify")
+    assert result.returncode == 2
+    assert "disabled" in result.stderr.lower()
+
+
+def test_check_update_reports_missing_git_checkout(cli_home) -> None:
+    _home, env = cli_home
+    result = run_cli(env, "check-update", "--json")
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload["error"]
+    assert payload["backup_dir"]

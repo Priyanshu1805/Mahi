@@ -128,14 +128,31 @@ class ExportPackager:
         if thumbnail_path:
             thumbnail = self.guard.resolve_input(thumbnail_path)
             shutil.copy2(thumbnail, package_dir / f"thumbnail{thumbnail.suffix.lower()}")
+        reserved = {
+            "final.mp4",
+            "caption.txt",
+            "hashtags.txt",
+            "metadata.json",
+            "publishing_checklist.md",
+            "qa_report.md",
+            "captions.srt",
+        }
         extra_names: list[str] = []
         for name, path in (extras or {}).items():
             source = self.guard.resolve_input(path)
             target_name = Path(name).name
+            if (
+                target_name in {"", ".", ".."}
+                or target_name in reserved
+                or target_name.startswith("thumbnail.")
+                or target_name in extra_names
+            ):
+                raise UsageError(f"Invalid or duplicate package file name: {name!r}.")
             shutil.copy2(source, package_dir / target_name)
             extra_names.append(target_name)
 
         metadata = {
+            **(metadata_extra or {}),
             "task_id": task_id,
             "platform": platform,
             "title": title,
@@ -150,7 +167,6 @@ class ExportPackager:
             "published": False,
             "publishing_note": "Manual upload only. MAHI did not publish this content.",
             "extra_files": extra_names,
-            **(metadata_extra or {}),
         }
         (package_dir / "metadata.json").write_text(
             json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

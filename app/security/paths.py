@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -19,13 +20,12 @@ class PathGuard:
         self.roots = tuple(Path(r).expanduser().resolve() for r in roots)
 
     def is_within(self, path: Path) -> bool:
-        resolved = Path(path).expanduser().resolve()
+        resolved = os.path.normcase(str(Path(path).expanduser().resolve()))
         for root in self.roots:
-            try:
-                resolved.relative_to(root)
-            except ValueError:
-                continue
-            return True
+            root_text = os.path.normcase(str(root))
+            prefix = root_text if root_text.endswith(os.sep) else root_text + os.sep
+            if resolved == root_text or resolved.startswith(prefix):
+                return True
         return False
 
     def resolve(self, candidate: str | Path, *, must_exist: bool = False) -> Path:
@@ -35,6 +35,8 @@ class PathGuard:
         if "\x00" in raw:
             raise PathViolation("Path contains a null byte.")
 
+        if not self.roots:
+            raise PathViolation("No allowed MAHI folders are configured.")
         path = Path(raw).expanduser()
         if not path.is_absolute():
             path = self.roots[0] / path

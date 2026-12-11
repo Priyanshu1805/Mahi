@@ -103,6 +103,21 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         );
         """,
     ),
+    (
+        2,
+        """
+        CREATE TABLE long_term_memory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL DEFAULT 'fact',
+            text TEXT NOT NULL,
+            tags TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'user',
+            created_at TEXT NOT NULL,
+            last_used_at TEXT
+        );
+        CREATE INDEX idx_long_term_memory_created ON long_term_memory(created_at);
+        """,
+    ),
 )
 
 

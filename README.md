@@ -22,7 +22,7 @@ not actually happen.
 | Task memory | Working | SQLite: tasks, steps, agent runs, approvals, notes, audit events |
 | 20 agent roles | Working | Version-controlled definitions, JSON Schema contracts, sample IO tests |
 | Sequential content workflow | Working | 12 steps, persisted handoffs, resume after approval |
-| Story-to-reel factory | Working | `mahi factory "story"`: script, scenes, assets, captions, render, approval |
+| Story-to-reel factory | Working | `mahi factory "story"`: script, up to 20 scenes, assets, captions, render, approval |
 | Stock assets (optional) | Working with free keys | Pexels, Pixabay, Unsplash; local library first, text cards as fallback |
 | Local asset library | Working | Drop images/clips in `assets\library`; matched by filename keywords |
 | Piper voiceover | Working when installed | Optional; otherwise the reel is silent with burned captions |
@@ -34,9 +34,15 @@ not actually happen.
 | Export package | Working | Manual-upload package, approval required, `published: false` |
 | Local scheduler | Working | Interval or daily jobs, only while the PC is on |
 | Metrics analysis | Working | Summarises numbers you supply; never invents metrics |
-| Voice assistant | Not implemented | Piper TTS exists; wake word and STT do not |
-| Social publishing | Not implemented | Manual upload package only |
+| Voice assistant | Working with optional local tools | Wake words “Hey MAHI”, “MAHI”, “FRIDAY”; Vosk + whisper.cpp fallback; continuous listening needs `sounddevice` |
+| Hindi + English voice | Working when Piper models exist | Script-based language selection; separate `en`/`hi` Piper models |
+| Local AI images | Optional | ComfyUI or diffusers FLUX/SDXL for scenes with no stock asset |
+| Windows automation | Working, allow-listed | Open apps, run allow-listed commands, copy/move/delete with explicit confirmation |
+| Browser automation | Optional | Playwright; HTTPS/HTTP only, local screenshots |
+| Social publishing | Optional webhook | Direct platform upload is not built; send approved packages to your own n8n/Make/bot webhook |
 | Live web research | Not implemented | Uses your source notes; ungrounded notes are discarded |
+| Icons8 / YouTube Search APIs | Not implemented | They need keys, quotas, or paid access; Pexels, Pixabay, Unsplash, and the local library are the supported free paths |
+| Coqui TTS / openWakeWord | Not implemented | Piper TTS and a transcript-based wake-word gate are used instead |
 
 ## Requirements
 
@@ -46,7 +52,10 @@ not actually happen.
 - [FFmpeg](https://ffmpeg.org/download.html) with `ffmpeg` and `ffprobe` on `PATH`
 - No paid APIs, no Docker, no Redis, no PostgreSQL, no cloud account
 - Optional: free Pexels/Pixabay/Unsplash API keys for stock footage
-- Optional: Piper plus a voice model for generated voiceover
+- Optional: Piper plus voice models for generated voiceover
+- Optional: Vosk or whisper.cpp plus `sounddevice` for speech-to-text and wake words
+- Optional: ComfyUI (or diffusers + PyTorch) for local AI images
+- Optional: Playwright for browser screenshots/automation
 
 ## Install on Windows
 
@@ -55,24 +64,32 @@ you can write to works. On this machine the intended path is
 `C:\Users\Priyanshu\Desktop\Mahi`.
 
 ```powershell
-cd C:\Users\Priyanshu\Desktop\Mahi
+cd C:\Users\Priyanshu\Desktop
+git clone https://github.com/<owner>/<repo>.git Mahi
+cd Mahi
 
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 python -m pip install -e .
 
-# FFmpeg (once), then reopen PowerShell so PATH refreshes
-winget install --id Gyan.FFmpeg -e
-
-# Ollama (once), then pull a small model
-ollama pull qwen2.5:3b
+# One command installs free voice packages, downloads Vosk/Whisper/Piper models,
+# configures config.toml, and uses winget for FFmpeg/Ollama when missing.
+mahi setup --yes
 
 mahi doctor
 ```
 
+`mahi setup --yes` is the only download/install confirmation. It never uses a paid API.
+Open the setup wizard at <http://127.0.0.1:8765/setup> after `mahi dashboard` for the same
+actions, free API-key entry, readiness checks, and a browser microphone test.
+
+For GitHub-based updates, install from a clone instead of a ZIP and use
+`mahi check-update` / `mahi update`. See [INSTALL-UPDATES.md](INSTALL-UPDATES.md).
+
 `mahi doctor` prints one line per check and an actionable hint for anything that is
-missing. It exits with `0` only when no required check fails.
+missing. It exits with `0` only when no required check fails. The only manual Windows
+step is allowing microphone access in Settings > Privacy > Microphone.
 
 If you prefer not to install the package, every command also works as
 `python -m app ...`, and `run_mahi.bat` wraps that for you.
@@ -136,11 +153,26 @@ If there is no clip and the request asks for a reel/video, MAHI routes it to the
 | `mahi memory show [--task ID]` | Notes and audit events |
 | `mahi logs [--lines N]` | Tail `logs/mahi.log` |
 | `mahi schedule add NAME --command "..." --every 60` | Local recurring job |
-| `mahi schedule add NAME --command "..." --daily 18:30` | Daily job |
+| `mahi schedule add NAME --command "..." --daily 18:30` | Daily job at local time |
 | `mahi schedule list` / `remove NAME` / `run` | Manage and run jobs |
 | `mahi export <ID> --video F --caption "..."` | Build a package for an approved task |
 | `mahi analytics --metrics metrics.txt` | Summarise metrics you supply |
-| `mahi voice status` | Honest voice readiness report |
+| `mahi setup [--yes] [--dry-run]` | Install free local dependencies, download/configure models, and run checks |
+| `mahi check-update [--json]` | Fetch the configured Git remote and report available updates |
+| `mahi update [--yes] [--force] [--no-deps]` | Back up, fast-forward from Git, and upgrade dependencies |
+| `mahi model setup [--yes]` / `mahi model list` | Download and configure Vosk, whisper.cpp, and Piper files |
+| `mahi voice status` | STT, TTS, microphone, wake-word, and listener readiness |
+| `mahi voice setup [--yes] [--test]` | Install voice packages, download EN/HI models, and optionally test the mic |
+| `mahi voice test [--seconds 5]` | Full turn: microphone -> Vosk/Whisper -> wake word -> Ollama -> Piper |
+| `mahi voice say "..." [--language en|hi]` | Piper voiceover to a WAV file |
+| `mahi voice transcribe audio.wav` | Local Vosk or whisper.cpp transcript |
+| `mahi voice listen [--turns N] [--continuous] [--keep-audio]` | Record, detect a wake word, return the command; `--continuous` loops until Ctrl+C; audio is deleted after transcription unless `--keep-audio` is set |
+| `mahi images status` / `verify` / `generate "prompt"` | Local ComfyUI/diffusers image generation and a small backend test |
+| `mahi memory remember "..."` / `recall "..."` / `list` / `forget ID` | Long-term memory |
+| `mahi system status` / `open-app` / `run` / `file` | Allow-listed Windows automation |
+| `mahi browser status` / `screenshot URL --out F` | Optional Playwright browser control |
+| `mahi publish <ID> --yes` | Send an approved package to the configured webhook |
+| `mahi gpu status` / `profile` | NVIDIA detection, NVENC, RTX 3050 profile |
 | `mahi assets status` | Provider keys, local library, cache |
 | `mahi assets search "query" [--kind video|image] [--local-only]` | Search assets without downloading |
 | `mahi assets list` | Files in the local asset library |
@@ -162,7 +194,7 @@ footage. It runs these steps, one at a time:
 | 2 | script | A09 writes narration from your story |
 | 3 | scenes | A11 splits the script into timed scenes; one scene is split into cards |
 | 4 | asset plan | A12 describes the footage or image each scene needs |
-| 5 | assets | Local library first, then free stock providers, then a text card |
+| 5 | assets | Local library first, then free stock providers, optional local AI image, then a text card |
 | 6 | voiceover | Piper TTS if installed; otherwise silent |
 | 7 | captions | SRT/VTT from the script; no audio transcription |
 | 8 | render | FFmpeg: image motion, clip trim/loop, cards, concat, voiceover, caption burn |
@@ -201,21 +233,131 @@ are safer. Downloads go to `cache\assets`, are reused across tasks, and are capp
 If no local asset matches and no provider returns a usable file, MAHI renders a text card
 with the scene text. It never invents footage.
 
-### Voiceover
+### Voiceover and voice input
 
-Piper is optional. Install it and point MAHI at the binary and model:
+Piper is optional. Install it and point MAHI at the binary and one or two voice models:
 
 ```powershell
 python -m pip install piper-tts
 $env:MAHI_PIPER_BIN = "C:\path\to\piper.exe"
 $env:MAHI_PIPER_MODEL = "C:\path\to\en_US-lessac-medium.onnx"
-mahi factory "..." --voice
+mahi voice say "Welcome to MAHI" --out output\hello.wav
 ```
 
-Without Piper the reel is silent and the report says so. Captions are always generated
-from the script, not from audio.
+For Hindi and English, set both models in `config/config.toml`:
+
+```toml
+[voice.models]
+en = "models/piper/en_US-lessac-medium.onnx"
+hi = "models/piper/hi_IN-pratham-medium.onnx"
+```
+
+MAHI picks the model from Devanagari characters in the script. Without the needed model
+it reports the gap instead of speaking the wrong language.
+
+Speech-to-text and text-to-speech are local and optional. The setup command installs
+the free packages, downloads pinned Vosk English/Hindi models, the whisper.cpp fallback
+and model, and Piper English/Hindi voices, then writes every path into `config.toml`:
+
+```powershell
+mahi voice setup --yes
+mahi voice status
+mahi voice test --seconds 6
+```
+
+`mahi voice test` is a real end-to-end check: microphone -> local STT -> wake word ->
+local Ollama answer -> Piper WAV. It fails honestly if any stage is missing. The dashboard
+setup page has the same browser microphone test. The only manual step is Windows
+microphone permission.
+
+Vosk needs an explicit `--language hi` (or `voice.language = "hi"`) for Hindi because
+Vosk models are single-language; whisper.cpp and faster-whisper can auto-detect. MAHI
+tries the configured backend first and falls back to the next installed local backend
+when it fails.
+
+Wake words are `Hey MAHI`, `MAHI`, and `FRIDAY`. The detector is a transcript gate: it
+runs after local STT and strips the wake word before returning the command. It does not
+pretend to be an always-on neural wake-word engine. Continuous listening is a loop of
+fixed recordings, one at a time, so it fits an 8 GB machine.
+
+### Local AI images
+
+Image generation is disabled by default because it competes with Ollama for VRAM. Enable
+ComfyUI (recommended) or diffusers:
+
+```toml
+[images]
+enabled = true
+backend = "comfyui"
+model = "sd_xl_base_1.0.safetensors"
+comfyui_url = "http://127.0.0.1:8188"
+comfyui_workflow = "config/comfyui_workflow.json"
+```
+
+```powershell
+mahi images status
+mahi images verify
+mahi images generate "a warm espresso close-up" --out output\shot.png
+mahi factory "..." --generate-images
+```
+
+The shipped workflow is a normal SDXL ComfyUI API graph with `{{prompt}}`, `{{model}}`,
+`{{width}}`, `{{height}}`, `{{steps}}`, and `{{seed}}` placeholders. Set `model` to the
+exact checkpoint filename shown in ComfyUI. If the backend is down, the factory keeps its
+text card and records the failure in the report.
+
+### Publishing webhook
+
+MAHI does not log in to Instagram, YouTube, or TikTok. If you already run a local
+automation (n8n, Make, a custom bot), point MAHI at its webhook:
+
+```toml
+[publishing]
+enabled = true
+webhook_url = "http://127.0.0.1:5678/webhook/mahi"
+token = ""
+```
+
+```powershell
+mahi task approve <TASK_ID>
+mahi publish <TASK_ID> --yes
+mahi schedule add nightly-publish --publish <TASK_ID> --daily 20:00
+```
+
+The webhook receives multipart form data: `video` (`final.mp4`), `caption`, `platform`,
+and `metadata` JSON. Publishing still requires an approved task. The package metadata is
+updated to `published: true` only after a 2xx response.
+
+### Windows automation and browser
+
+Automation is allow-listed and never uses a shell string:
+
+```powershell
+mahi system status
+mahi system open-app notepad
+mahi system run --yes python -c "print('hello')"
+mahi system file copy input\a.txt output\a.txt --yes
+```
+
+Commands and file mutations require explicit `--yes` (or the interactive prompt). Apps
+and programs must be in `[automation]` allow-lists. Browser automation is optional:
+
+```powershell
+python -m pip install playwright
+python -m playwright install chromium
+mahi browser status
+mahi browser screenshot https://example.com --out output\page.png
+```
+
+Only `http://` and `https://` URLs are accepted. The browser is never used to bypass a
+login or a CAPTCHA.
 
 ### Dashboard
+
+The dashboard adds voice recording (browser microphone), a setup wizard at `/setup`,
+long-term memory, asset search,
+a render queue, and a publish button for completed tasks. The `+ New Reel` form includes
+an optional local-AI-images checkbox.
 
 ```powershell
 mahi dashboard --open
@@ -230,10 +372,11 @@ network you do not trust. `--host 0.0.0.0` is available but not recommended.
 
 ### What the factory still does not do
 
-- No wake word, continuous listening, or speech-to-text.
-- No generative video or AI image model. Text cards are local graphics, not AI images.
+- The factory does not listen for wake words; use `mahi voice listen` separately.
+- No generative video. AI scene images are optional through ComfyUI/diffusers; otherwise
+  text cards are local graphics, not AI images.
 - No live web research. The story prompt is the source.
-- No automatic upload. Approval builds a package; you upload it yourself.
+- No direct social upload. Approval builds a package; an optional webhook can receive it.
 - No separate desktop app; the dashboard is a local browser page.
 
 ## The 12-step workflow
@@ -253,7 +396,7 @@ network you do not trust. `--host 0.0.0.0` is available but not recommended.
 | 11 | approval | A19 | Task pauses; you approve or reject |
 | 12 | export | A19 | Package with MP4, captions, metadata, checklist |
 
-Steps run sequentially: one model call at a time, then one render. If no footage is
+Steps run sequentially: one heavy model call at a time, then one render. If no footage is
 supplied, steps 8 and 12 are skipped and the report says so.
 
 ## Configuration
@@ -300,7 +443,7 @@ require_publish_approval = true
 ```
 
 `low_memory = true` (the default) caps model output at 384 tokens and context at 4096,
-keeps one request and one render active, and uses the 720p profile. Set it to `false` only
+keeps one heavy model/render job active, and uses the 720p profile. Set it to `false` only
 if the machine has headroom.
 
 Optional environment overrides: `MAHI_HOME`, `MAHI_CONFIG`, `MAHI_OLLAMA_URL`,
@@ -394,7 +537,7 @@ the CLI as real subprocesses.
 | FFmpeg render failed | Open the log path printed in the error (`logs\ffmpeg-*.log`) |
 | `outside the allowed MAHI folders` | Move the file into `input\` or add a root in config |
 | Task stuck at `waiting_for_approval` | `mahi task approve <ID>` or `reject <ID>` |
-| Voice commands missing | Expected: wake word and STT are not implemented |
+| Voice commands missing | Run `mahi voice status`; install Vosk/whisper.cpp, `sounddevice`, and check the microphone |
 | No stock assets downloaded | `mahi assets status`; set a free API key or put files in `assets\library` |
 | `No matching asset` | Use a more specific scene, add a local file, or accept text cards |
 | Reel is silent | Install Piper and set `MAHI_PIPER_BIN` / `MAHI_PIPER_MODEL` |

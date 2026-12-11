@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -14,6 +15,8 @@ from app.video.ffmpeg import (
     parse_time,
 )
 from app.video.profiles import get_profile
+
+DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 
 
 class VideoEditor:
@@ -223,6 +226,9 @@ class VideoEditor:
             raise VideoError(f"Subtitle file not found: {subtitles}")
         if not self.engine.probe(video).has_video:
             raise VideoError(f"'{video.name}' has no video stream.")
+        subtitle_filter = f"subtitles='{escape_filter_path(subtitles)}'"
+        if DEVANAGARI.search(subtitles.read_text(encoding="utf-8", errors="ignore")):
+            subtitle_filter += ":force_style='FontName=Nirmala UI,FontSize=20'"
         argv = [
             self.engine.tools.ffmpeg,
             "-hide_banner",
@@ -231,7 +237,7 @@ class VideoEditor:
             "-i",
             str(video),
             "-vf",
-            f"subtitles='{escape_filter_path(subtitles)}'",
+            subtitle_filter,
             *self.engine._encode_args(),
             str(output),
         ]

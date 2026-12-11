@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from app.core.errors import UsageError, VideoError
 
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?।])\s+")
 
 
 @dataclass(frozen=True)
@@ -75,28 +76,30 @@ def build_cues(
     if duration_s <= 0:
         raise UsageError("Subtitle duration must be positive.")
     chunks = split_script(script, max_chars=max_chars)
-    if len(chunks) * min_cue_s > duration_s:
-        min_cue_s = max(0.3, duration_s / len(chunks))
-
+    total_ms = max(1, round(duration_s * 1000))
+    max_cues = max(1, total_ms // 300)
+    if len(chunks) > max_cues:
+        size = math.ceil(len(chunks) / max_cues)
+        chunks = [" ".join(chunks[i : i + size]) for i in range(0, len(chunks), size)]
+        chunks = chunks[:max_cues]
+    minimum_ms = max(300, min(round(min_cue_s * 1000), total_ms // len(chunks)))
     weights = [max(len(chunk), 1) for chunk in chunks]
     total_weight = sum(weights)
     cues: list[Cue] = []
-    cursor = 0.0
+    cursor_ms = 0
+    remaining_ms = total_ms
     for position, (chunk, weight) in enumerate(zip(chunks, weights, strict=True)):
-        share = duration_s * weight / total_weight
-        length = max(min_cue_s, share)
-        if position == len(chunks) - 1:
-            end = duration_s
+        scenes_left = len(chunks) - position
+        if scenes_left == 1:
+            length_ms = remaining_ms
         else:
-            end = min(cursor + length, duration_s)
-        if end <= cursor:
-            end = min(cursor + min_cue_s, duration_s)
-        cues.append(Cue(len(cues) + 1, round(cursor, 3), round(end, 3), chunk))
-        cursor = end
-        if cursor >= duration_s:
-            break
-    if cues:
-        cues[-1] = Cue(cues[-1].index, cues[-1].start_s, round(duration_s, 3), cues[-1].text)
+            length_ms = max(minimum_ms, round(total_ms * weight / total_weight))
+            length_ms = min(length_ms, remaining_ms - minimum_ms * (scenes_left - 1))
+            length_ms = max(1, length_ms)
+        end_ms = cursor_ms + length_ms
+        cues.append(Cue(len(cues) + 1, cursor_ms / 1000, end_ms / 1000, chunk))
+        cursor_ms = end_ms
+        remaining_ms -= length_ms
     return cues
 
 

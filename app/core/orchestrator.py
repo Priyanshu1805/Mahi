@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import json
 import shutil
-import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -14,23 +14,37 @@ from app.agents.registry import AgentRegistry
 from app.agents.runner import AgentRunner
 from app.assets.library import MEDIA_EXTENSIONS
 from app.assets.providers import provider_status
+from app.automation.browser import BrowserSession
+from app.automation.windows import WindowsAutomation
 from app.core.config import Settings
 from app.core.errors import (
     ApprovalRequired,
     DependencyError,
+    LlmBadResponse,
     LlmUnavailable,
     TaskStateError,
     UsageError,
 )
 from app.core.logging_setup import get_logger
+from app.images.service import build_image_generator
 from app.integrations.export import ExportPackager
 from app.llm.ollama import ChatMessage, OllamaClient
 from app.memory.db import Database
-from app.memory.tasks import Task, TaskStatus, TaskStore
+from app.memory.long_term import MemoryStore
+from app.memory.tasks import Task, TaskStatus, TaskStore, utc_now
+from app.publishing.webhook import WebhookPublisher
 from app.security.paths import PathGuard
+from app.system.hardware import hardware_status, nvenc_available, query_gpu
 from app.video.ffmpeg import FFmpegEngine, discover_tools
-from app.voice.status import check_voice_stack
-from app.voice.tts import PiperTTS
+from app.voice.listener import ContinuousListener, SoundDeviceSource
+from app.voice.stt import (
+    FasterWhisperSTT,
+    VoskSTT,
+    WhisperCppSTT,
+    build_stt,
+    detect_language,
+)
+from app.voice.tts import MultiVoiceTTS
 from app.workflows.content_pipeline import (
     ContentPipeline,
     PipelineOptions,
@@ -41,9 +55,18 @@ from app.workflows.factory_pipeline import FactoryOptions, FactoryPipeline
 ASK_SYSTEM_PROMPT = (
     "You are MAHI, a local-first personal AI assistant for video production. "
     "You run on the user's own computer with a small local model. "
-    "Be concise and honest. You cannot browse the web, generate video footage, transcribe audio, "
-    "or publish to social platforms in this version. If you do not know something, say so. "
-    "Never invent sources, statistics, or results."
+    "Be concise and honest. You cannot generate video footage. Local speech-to-text, "
+    "text-to-speech, browser automation, image generation, and webhook publishing are optional "
+    "and only work when the user configured them. Never claim a tool ran unless its output "
+    "says so. If you do not know something, say so. Never invent sources, statistics, or results."
+)
+
+VOICE_SYSTEM_PROMPT = (
+    "You are MAHI, a local voice assistant. Reply in one or two short spoken sentences. "
+    "If the user spoke Hindi, reply in Hindi Devanagari; otherwise reply in English. "
+    "You may explain what you can do, but never claim you created, rendered, published, "
+    "downloaded, or verified anything unless the tool output says so. If a reel request "
+    "needs confirmation, say that it can be started from the New Reel form."
 )
 
 
@@ -76,6 +99,7 @@ class Orchestrator:
         self.guard = PathGuard(settings.allowed_roots)
         self.db = Database(settings.db_path)
         self.store = TaskStore(self.db)
+        self.memory = MemoryStore(self.db)
         self.registry = AgentRegistry.load(settings.agent_dir)
         self.llm = llm or OllamaClient(
             base_url=settings.ollama_base_url,
@@ -89,6 +113,23 @@ class Orchestrator:
             self.llm.num_predict = min(getattr(self.llm, "num_predict", 512), 384)
             self.llm.context_length = min(self.llm.context_length, 4096)
         self.runner = AgentRunner(self.registry, self.llm, self.store)
+        self.stt = build_stt(settings)
+        self.listener = ContinuousListener(
+            SoundDeviceSource(),
+            self.stt,
+            wake_words=settings.wake_words,
+            seconds=settings.listen_seconds,
+            language=settings.stt_language,
+            keep_audio=settings.voice_keep_audio,
+        )
+        self.image_generator = build_image_generator(settings)
+        self.automation = WindowsAutomation(
+            self.guard,
+            allowed_apps=settings.allowed_apps,
+            allowed_commands=settings.allowed_commands,
+            timeout_s=settings.automation_timeout_s,
+        )
+        self.browser = BrowserSession(self.guard, headless=settings.browser_headless)
         self._engine = engine
         self._progress = progress or (lambda message: None)
         self.pipeline = ContentPipeline(
@@ -109,6 +150,7 @@ class Orchestrator:
             engine=engine,
             engine_factory=self.build_engine,
             packager_factory=self.build_packager,
+            image_generator=self.image_generator,
             progress=self._progress,
         )
 
@@ -116,11 +158,19 @@ class Orchestrator:
     def build_engine(self) -> FFmpegEngine:
         if self._engine is None:
             tools = discover_tools(self.settings.ffmpeg_path, self.settings.ffprobe_path)
+            codec = self.settings.video_codec
+            if codec == "auto":
+                codec = (
+                    "h264_nvenc"
+                    if query_gpu() is not None and nvenc_available(tools.ffmpeg)
+                    else "libx264"
+                )
             self._engine = FFmpegEngine(
                 tools,
                 timeout_s=self.settings.render_timeout_s,
                 crf=self.settings.video_crf,
                 preset=self.settings.video_preset,
+                codec=codec,
                 log_dir=self.settings.logs_dir,
                 on_progress=self._progress,
             )
@@ -136,6 +186,17 @@ class Orchestrator:
     # ---------------------------------------------------------------- health
     def doctor(self) -> dict[str, Any]:
         checks: list[Check] = []
+
+        checks.append(
+            Check(
+                "platform",
+                "ok" if sys.platform.startswith("win") else "warn",
+                "Windows" if sys.platform.startswith("win") else sys.platform,
+                ""
+                if sys.platform.startswith("win")
+                else "Real microphone and Windows automation verification must run on Windows 10/11.",
+            )
+        )
 
         py_ok = sys.version_info >= (3, 12)
         checks.append(
@@ -234,63 +295,148 @@ class Orchestrator:
                 "MAHI also works with local files and text cards.",
             )
         )
-        tts = PiperTTS.from_settings(self.settings)
+        tts = MultiVoiceTTS.from_settings(self.settings)
         checks.append(
             Check(
                 "tts",
                 "ok" if tts.available else "warn",
-                "Piper ready" if tts.available else "Piper not configured; reels are silent",
-                "" if tts.available else "Set MAHI_PIPER_BIN and MAHI_PIPER_MODEL to add voiceover.",
+                "Piper ready (" + ", ".join(tts.languages()) + ")"
+                if tts.available
+                else "Piper not configured; reels are silent",
+                ""
+                if tts.available
+                else "Run 'mahi voice setup --yes' or set MAHI_PIPER_BIN and [voice.models] en/hi.",
             )
         )
+        checks.append(
+            Check(
+                "stt",
+                "ok" if self.stt.available else "warn",
+                f"{self.stt.name} ready" if self.stt.available else "No local speech-to-text backend",
+                "" if self.stt.available else "Run 'mahi voice setup --yes' for Vosk/Whisper.",
+            )
+        )
+        vosk = VoskSTT(
+            {"en": self.settings.vosk_model_en, "hi": self.settings.vosk_model_hi}
+        )
+        checks.append(
+            Check(
+                "vosk",
+                "ok" if vosk.available else "warn",
+                "models ready" if vosk.available else "Vosk module or model folder is missing",
+                "" if vosk.available else "Run 'mahi voice setup --yes'.",
+            )
+        )
+        whisper = WhisperCppSTT(self.settings.whisper_bin, self.settings.whisper_model)
+        checks.append(
+            Check(
+                "whisper",
+                "ok" if whisper.available else "warn",
+                "binary and model ready" if whisper.available else "whisper.cpp fallback is not configured",
+                "" if whisper.available else "Run 'mahi voice setup --yes'.",
+            )
+        )
+        faster = FasterWhisperSTT()
+        checks.append(
+            Check(
+                "faster-whisper",
+                "ok" if faster.available else "warn",
+                "installed" if faster.available else "optional fallback not installed",
+                "" if faster.available else "Optional: pip install faster-whisper.",
+            )
+        )
+        audio = self.listener.status().get("audio", {})
+        mic_ok = bool(audio.get("available"))
+        checks.append(
+            Check(
+                "microphone",
+                "ok" if mic_ok else "warn",
+                str(audio.get("detail") or audio.get("backend") or "not available"),
+                ""
+                if mic_ok
+                else "Connect a microphone, allow Windows microphone access, and run 'mahi voice test'.",
+            )
+        )
+        if self.image_generator is not None:
+            checks.append(
+                Check(
+                    "images",
+                    "ok" if self.image_generator.available else "warn",
+                    self.image_generator.name + (" ready" if self.image_generator.available else " not ready"),
+                    "" if self.image_generator.available else "Configure ComfyUI or diffusers.",
+                )
+            )
+        else:
+            checks.append(
+                Check(
+                    "images",
+                    "warn",
+                    "disabled",
+                    "Optional: enable images.enabled and configure FLUX/SDXL.",
+                )
+            )
+        browser = self.browser.status()
+        checks.append(
+            Check(
+                "browser",
+                "ok" if browser.get("available") else "warn",
+                "Playwright ready" if browser.get("available") else "Playwright not installed",
+                "" if browser.get("available") else "Run 'mahi setup --browser --yes'.",
+            )
+        )
+        automation = self.automation.status()
+        checks.append(
+            Check(
+                "automation",
+                "ok" if automation["platform"] == "windows" else "warn",
+                f"platform={automation['platform']}, {len(automation['allowed_apps'])} apps, "
+                f"{len(automation['allowed_commands'])} commands",
+                "" if automation["platform"] == "windows" else "Windows app/command automation needs Windows.",
+            )
+        )
+        try:
+            memory_count = len(self.memory.list(limit=500))
+            checks.append(Check("memory", "ok", f"{memory_count} long-term memory item(s)"))
+        except Exception as exc:  # noqa: BLE001 - report database problems as a check
+            checks.append(Check("memory", "fail", f"Memory store error: {exc}", "Check data/mahi.db."))
 
         checks.append(
             Check(
                 "resources",
                 "ok",
-                f"low_memory={self.settings.low_memory}, one LLM request and one render at a time",
+                f"low_memory={self.settings.low_memory}, one heavy model/render job at a time",
             )
         )
 
-        nvidia = shutil.which("nvidia-smi")
-        if nvidia:
-            try:
-                gpu = subprocess.run(
-                    [nvidia, "--query-gpu=name,memory.total", "--format=csv,noheader"],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
-                )
-                detail = gpu.stdout.strip().splitlines()[0] if gpu.stdout.strip() else ""
-                if gpu.returncode == 0 and detail:
-                    checks.append(Check("gpu", "ok", detail))
-                else:
-                    checks.append(
-                        Check("gpu", "warn", "nvidia-smi found but no GPU details returned.")
-                    )
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                checks.append(Check("gpu", "warn", f"GPU check failed: {exc}"))
-        else:
-            checks.append(
-                Check(
-                    "gpu",
-                    "warn",
-                    "No NVIDIA GPU detected; Ollama will use CPU (slower).",
-                )
+        hardware = hardware_status()
+        gpu = hardware["gpu"]
+        checks.append(
+            Check(
+                "gpu",
+                "ok" if gpu else "warn",
+                f"{gpu['name']} ({gpu['memory_gb']} GB), NVENC={hardware['nvenc']}"
+                if gpu
+                else "No NVIDIA GPU detected; Ollama and FFmpeg will use the CPU.",
             )
+        )
 
-        voice = check_voice_stack(self.settings.root)
+        voice = {
+            "stt": self.stt.status(),
+            "tts": MultiVoiceTTS.from_settings(self.settings).status(),
+            "listener": self.listener.status(),
+            "wake_words": list(self.settings.wake_words),
+        }
+        voice_ready = self.listener.available and tts.available
         checks.append(
             Check(
                 "voice",
-                "warn",
-                "Optional phase 7; push-to-talk ready"
-                if voice["push_to_talk_ready"]
-                else "Optional phase 7 not configured (CLI works without it)",
+                "ok" if voice_ready else "warn",
+                "Microphone + STT + Piper ready"
+                if voice_ready
+                else "Voice loop is not fully configured",
+                "" if voice_ready else "Run 'mahi voice setup --yes', then 'mahi voice test --seconds 5'.",
             )
         )
-
         ok = all(check.status != "fail" for check in checks)
         return {
             "ok": ok,
@@ -309,6 +455,7 @@ class Orchestrator:
             ffmpeg_detail = ffmpeg.ffmpeg
         except DependencyError:
             ffmpeg_detail = "not installed"
+        hardware = hardware_status()
         return {
             "root": str(self.settings.root),
             "database": str(self.settings.db_path),
@@ -316,6 +463,10 @@ class Orchestrator:
             "model": self.settings.ollama_model,
             "ollama": self.settings.ollama_base_url,
             "video_profile": self.settings.video_profile,
+            "video_codec": self.settings.video_codec,
+            "gpu_profile": self.settings.gpu_profile,
+            "gpu": hardware["gpu"],
+            "nvenc": hardware["nvenc"],
             "ffmpeg": ffmpeg_detail,
             "low_memory": self.settings.low_memory,
             "agents": len(self.registry),
@@ -323,6 +474,9 @@ class Orchestrator:
                 row["name"] for row in provider_status(self.settings) if row["enabled"]
             ],
             "task_counts": counts,
+            "memory_count": len(self.memory.list(limit=500)),
+            "voice": {"stt": self.stt.name, "available": self.listener.available},
+            "image_backend": self.image_generator.status() if self.image_generator else None,
             "recent_tasks": [
                 {
                     "id": task.id,
@@ -352,6 +506,74 @@ class Orchestrator:
             raw_output=reply.content,
         )
         return reply.content
+
+    def voice_answer(self, command: str) -> str:
+        """Turn a wake-word command into a short answer suitable for Piper."""
+        text = str(command or "").strip()
+        if not text:
+            return "Yes, I'm listening."
+        language = detect_language(text)
+        instruction = (
+            "The user spoke Hindi. Reply in Hindi Devanagari. "
+            if language == "hi"
+            else "The user spoke English. Reply in English. "
+        )
+        reply = self.llm.chat(
+            [
+                ChatMessage("system", VOICE_SYSTEM_PROMPT),
+                ChatMessage("user", instruction + "User said: " + text),
+            ],
+            json_mode=False,
+            temperature=0.3,
+            num_predict=160,
+        )
+        answer = reply.content.strip()
+        if not answer:
+            raise LlmBadResponse("The local model returned an empty voice response.")
+        return answer
+
+    def reload_settings(self) -> None:
+        """Reload config and voice components after setup writes new paths."""
+        settings = Settings.load(self.settings.root, self.settings.config_file)
+        self.settings = settings
+        self.stt = build_stt(settings)
+        self.listener = ContinuousListener(
+            SoundDeviceSource(),
+            self.stt,
+            wake_words=settings.wake_words,
+            seconds=settings.listen_seconds,
+            language=settings.stt_language,
+            keep_audio=settings.voice_keep_audio,
+        )
+        self.image_generator = build_image_generator(settings)
+        self.automation = WindowsAutomation(
+            self.guard,
+            allowed_apps=settings.allowed_apps,
+            allowed_commands=settings.allowed_commands,
+            timeout_s=settings.automation_timeout_s,
+        )
+        self.browser = BrowserSession(self.guard, headless=settings.browser_headless)
+        self.pipeline = ContentPipeline(
+            settings,
+            self.store,
+            self.runner,
+            self.guard,
+            engine=self._engine,
+            engine_factory=self.build_engine,
+            packager_factory=self.build_packager,
+            progress=self._progress,
+        )
+        self.factory = FactoryPipeline(
+            settings,
+            self.store,
+            self.runner,
+            self.guard,
+            engine=self._engine,
+            engine_factory=self.build_engine,
+            packager_factory=self.build_packager,
+            image_generator=self.image_generator,
+            progress=self._progress,
+        )
 
     def analyze_metrics(
         self,
@@ -465,6 +687,79 @@ class Orchestrator:
                 f"Task {task_id} is not approved.",
                 hint=f"Run 'mahi task approve {task_id}' after reviewing the output.",
             )
+
+    # ------------------------------------------------------------- publishing
+    def publish_task(
+        self,
+        task_id: str,
+        *,
+        platform: str | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        task = self.store.get_task(task_id)
+        if task.status != TaskStatus.COMPLETED:
+            raise TaskStateError(
+                f"Task {task_id} is {task.status.value}, not completed.",
+                hint="Approve and finish the task before publishing.",
+            )
+        if not self.store.is_approved(task_id):
+            raise ApprovalRequired(
+                f"Task {task_id} is not approved for publishing.",
+                hint=f"Run 'mahi task approve {task_id}' first.",
+            )
+        if not (self.settings.publish_enabled and self.settings.publish_webhook_url):
+            raise TaskStateError(
+                "Publishing is not configured.",
+                hint="Set publishing.enabled=true and publishing.webhook_url in config/config.toml.",
+            )
+        result = task.result if isinstance(task.result, dict) else {}
+        package_dir = Path(str((result.get("artifacts") or {}).get("package_dir") or ""))
+        if not package_dir.is_dir():
+            raise TaskStateError(
+                "No export package was found for this task.",
+                hint="Finish the task and approve it so the package is built.",
+            )
+        video = package_dir / "final.mp4"
+        metadata_path = package_dir / "metadata.json"
+        metadata: dict[str, Any] = {}
+        if metadata_path.is_file():
+            try:
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                metadata = {}
+        caption = str(metadata.get("caption") or metadata.get("description") or "")
+        chosen_platform = platform or str(metadata.get("platform") or "manual")
+        publisher = WebhookPublisher(
+            self.settings.publish_webhook_url,
+            self.settings.publish_token,
+            timeout_s=self.settings.publish_timeout_s,
+        )
+        published = publisher.publish(
+            video,
+            caption=caption,
+            platform=chosen_platform,
+            metadata={**metadata, "task_id": task_id, "note": note or ""},
+        )
+        metadata.update(
+            {
+                "published": True,
+                "publishing_note": f"Published through webhook {published.endpoint}",
+                "publish_response": published.body,
+            }
+        )
+        metadata["published_at"] = utc_now()
+        metadata_path.write_text(
+            json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        self.store.add_event(
+            task_id, "info", "published", f"{chosen_platform} via {published.endpoint}"
+        )
+        self.store.add_note(
+            task_id=task_id,
+            kind="publish",
+            content=json.dumps(published.as_dict(), ensure_ascii=False),
+        )
+        return {"task_id": task_id, "platform": chosen_platform, **published.as_dict()}
 
     def close(self) -> None:
         return None

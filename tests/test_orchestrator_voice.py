@@ -131,3 +131,51 @@ def test_create_task_rejects_paths_outside_roots(
     outside.write_bytes(b"x")
     with pytest.raises(PathViolation):
         orchestrator.create_task("Create a reel", footage=outside)
+
+
+def test_voice_report_does_not_fake_vosk_model(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("MAHI_VOSK_MODEL_EN", "MAHI_VOSK_MODEL_HI", "MAHI_WHISPER_BIN", "MAHI_WHISPER_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        "app.voice.status._module_present", lambda name: name == "vosk"
+    )
+    report = check_voice_stack(settings.root)
+    stt = next(item for item in report["components"] if item["name"].startswith("Local STT"))
+    assert stt["available"] is False
+
+
+def test_voice_report_requires_piper_voice_model(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    binary = tmp_path / "piper"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv("MAHI_PIPER_BIN", str(binary))
+    monkeypatch.delenv("MAHI_PIPER_MODEL", raising=False)
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    report = check_voice_stack(settings.root)
+    piper = next(item for item in report["components"] if item["name"].startswith("Piper"))
+    assert piper["available"] is False
+
+
+def test_voice_report_reads_paths_written_by_setup(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from app.setup.config_update import update_voice_config
+
+    config = settings.root / "config" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    vosk = tmp_path / "vosk-en"
+    (vosk / "conf").mkdir(parents=True)
+    piper = tmp_path / "piper-en.onnx"
+    piper.write_bytes(b"model")
+    binary = tmp_path / "piper"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    update_voice_config(config, vosk_en=str(vosk), piper_en=str(piper), piper_bin=str(binary))
+    monkeypatch.setenv("MAHI_PIPER_BIN", str(binary))
+    monkeypatch.setattr("app.voice.status._module_present", lambda name: name == "vosk")
+    report = check_voice_stack(settings.root)
+    components = {item["name"]: item for item in report["components"]}
+    assert components["Local STT (Vosk or whisper.cpp)"]["available"] is True
+    assert components["Piper (text-to-speech)"]["available"] is True

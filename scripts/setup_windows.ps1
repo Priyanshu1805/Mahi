@@ -1,7 +1,8 @@
 # MAHI AI — Windows setup helper (PowerShell 5.1+).
 # Run from anywhere:  powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
-# It creates .venv, installs MAHI, installs pytest, and runs mahi doctor.
-# It does not install system software; it prints the exact commands if something is missing.
+# It creates .venv, installs MAHI, runs the automated setup, and runs mahi doctor.
+# setup --yes installs free dependencies/models and uses winget for FFmpeg/Ollama
+# when they are missing. Microphone permission is the only manual Windows step.
 
 $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -24,6 +25,11 @@ $python = Join-Path $projectRoot ".venv\Scripts\python.exe"
 & $python -m pip install -e .
 & $python -m pip install pytest
 
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    Write-Warning "Git not found. Install it for automatic updates:"
+    Write-Host "  winget install --id Git.Git -e" -ForegroundColor Yellow
+}
+
 if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
     Write-Warning "FFmpeg not found. Install it once, then reopen PowerShell:"
     Write-Host "  winget install --id Gyan.FFmpeg -e" -ForegroundColor Yellow
@@ -34,8 +40,17 @@ if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
     Write-Host "Then run: ollama pull qwen2.5:3b" -ForegroundColor Yellow
 }
 
+Write-Host "`nRunning automated setup (dependencies and local models)..." -ForegroundColor Cyan
+& $python -m app setup --yes
+if ($LASTEXITCODE -ne 0) {
+    Write-Warning "setup reported an issue. Read the output above, then rerun: python -m app setup --yes"
+}
+
 Write-Host "`nRunning mahi doctor..." -ForegroundColor Cyan
 & $python -m app doctor
+
+Write-Host "`nRunning the real hardware verification harness..." -ForegroundColor Cyan
+Write-Host "Run: powershell -ExecutionPolicy Bypass -File .\scripts\verify_windows.ps1" -ForegroundColor Yellow
 
 Write-Host "`nNext steps:" -ForegroundColor Cyan
 Write-Host "  .\.venv\Scripts\Activate.ps1"

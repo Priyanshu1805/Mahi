@@ -78,3 +78,31 @@ class AgentContractError(MahiError):
 
 class TaskStateError(MahiError):
     kind = "task_state"
+
+
+class SttError(MahiError):
+    kind = "stt"
+
+
+class ImageError(MahiError):
+    kind = "image"
+
+
+class AutomationError(MahiError):
+    kind = "automation"
+
+
+class BrowserError(MahiError):
+    kind = "browser"
+
+
+class SetupError(MahiError):
+    kind = "setup"
+
+
+class PublishError(MahiError):
+    kind = "publish"
+
+
+class UpdateError(MahiError):
+    kind = "update"

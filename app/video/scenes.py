@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import textwrap
 from collections.abc import Sequence
 from pathlib import Path
@@ -16,12 +17,23 @@ FONT_CANDIDATES = (
     "C:/Windows/Fonts/segoeuib.ttf",
     "C:/Windows/Fonts/arialbd.ttf",
     "C:/Windows/Fonts/arial.ttf",
+    "C:/Windows/Fonts/Nirmala.ttf",
+    "C:/Windows/Fonts/NirmalaB.ttf",
+    "C:/Windows/Fonts/mangal.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
 )
 
 CARD_COLORS = ("0x0F172A", "0x1E293B", "0x111827", "0x172554", "0x1F2937")
+DEVANAGARI = re.compile(r"[\u0900-\u097F]")
+DEVANAGARI_FONT_CANDIDATES = (
+    "C:/Windows/Fonts/Nirmala.ttf",
+    "C:/Windows/Fonts/NirmalaB.ttf",
+    "C:/Windows/Fonts/mangal.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+)
 
 
 def find_font(configured: str = "") -> Path | None:
@@ -36,6 +48,7 @@ class SceneRenderer:
     def __init__(self, engine: FFmpegEngine, *, font_file: str = "", fps: int = 30) -> None:
         self.engine = engine
         self.font = find_font(font_file)
+        self.configured_font = bool(font_file)
         self.fps = fps
 
     def render(
@@ -53,15 +66,14 @@ class SceneRenderer:
         elif asset.kind == "image" and asset.path:
             result = self._image(asset.path, output, duration, profile, index, text)
         else:
-            result = self._card(
-                output, duration, profile, index, asset.fallback_text or text
-            )
+            text = asset.fallback_text or text
+            result = self._card(output, duration, profile, index, text)
         return {
             "scene_index": index,
             "kind": asset.kind,
             "output_path": str(result.output_path),
             "validation": result.validation,
-            "font_used": bool(self.font),
+            "font_used": bool(text and self._font_for(text)),
         }
 
     def _base_filter(self, profile: VideoProfile) -> str:
@@ -70,14 +82,24 @@ class SceneRenderer:
             f"crop={profile.width}:{profile.height}"
         )
 
+    def _font_for(self, text: str) -> Path | None:
+        if self.font is None or self.configured_font:
+            return self.font
+        if DEVANAGARI.search(text):
+            for candidate in DEVANAGARI_FONT_CANDIDATES:
+                if Path(candidate).is_file():
+                    return Path(candidate)
+        return self.font
+
     def _text_filter(self, text: str, work_dir: Path, index: int) -> str:
-        if not text or self.font is None:
+        font = self._font_for(text)
+        if not text or font is None:
             return ""
         wrapped = textwrap.fill(" ".join(text.split()), width=24)
         text_file = work_dir / f"scene-{index:02d}-text.txt"
         text_file.write_text(wrapped, encoding="utf-8")
         return (
-            f",drawtext=fontfile='{escape_filter_path(self.font)}':"
+            f",drawtext=fontfile='{escape_filter_path(font)}':"
             f"textfile='{escape_filter_path(text_file)}':expansion=none:"
             "fontcolor=white:fontsize=44:line_spacing=12:"
             "box=1:boxcolor=black@0.35:boxborderw=26:"

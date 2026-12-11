@@ -48,9 +48,12 @@ def _request_json(url: str, headers: dict[str, str], timeout_s: float) -> Any:
     if len(body) > MAX_JSON_BYTES:
         raise AssetError("Asset provider response was too large.")
     try:
-        return json.loads(body.decode("utf-8"))
+        payload = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise AssetError("Asset provider returned invalid JSON.") from exc
+    if not isinstance(payload, dict):
+        raise AssetError("Asset provider returned an unexpected JSON shape.")
+    return payload
 
 
 class StockProvider:
@@ -112,14 +115,22 @@ class PexelsProvider(StockProvider):
                 {"query": query, "orientation": "portrait", "per_page": limit},
                 headers,
             )
-            return [c for item in payload.get("videos", []) if (c := self._video(item, query))]
+            return [
+                c
+                for item in (payload.get("videos") or [])
+                if isinstance(item, dict) and (c := self._video(item, query))
+            ]
 
         payload = self._get(
             "/v1/search",
             {"query": query, "orientation": "portrait", "per_page": limit},
             headers,
         )
-        return [c for item in payload.get("photos", []) if (c := self._photo(item, query))]
+        return [
+            c
+            for item in (payload.get("photos") or [])
+            if isinstance(item, dict) and (c := self._photo(item, query))
+        ]
 
     def _video(self, item: dict[str, Any], query: str) -> AssetCandidate | None:
         files = [
@@ -184,7 +195,11 @@ class PixabayProvider(StockProvider):
                 },
                 {},
             )
-            return [c for item in payload.get("hits", []) if (c := self._video(item, query))]
+            return [
+                c
+                for item in (payload.get("hits") or [])
+                if isinstance(item, dict) and (c := self._video(item, query))
+            ]
 
         payload = self._get(
             "/api/",
@@ -198,7 +213,11 @@ class PixabayProvider(StockProvider):
             },
             {},
         )
-        return [c for item in payload.get("hits", []) if (c := self._photo(item, query))]
+        return [
+            c
+            for item in (payload.get("hits") or [])
+            if isinstance(item, dict) and (c := self._photo(item, query))
+        ]
 
     def _video(self, item: dict[str, Any], query: str) -> AssetCandidate | None:
         videos = item.get("videos") or {}
@@ -252,7 +271,9 @@ class UnsplashProvider(StockProvider):
             {"Authorization": f"Client-ID {self.api_key}"},
         )
         candidates: list[AssetCandidate] = []
-        for item in payload.get("results", []):
+        for item in payload.get("results") or []:
+            if not isinstance(item, dict):
+                continue
             urls = item.get("urls") or {}
             url = urls.get("regular") or urls.get("full")
             if not url:

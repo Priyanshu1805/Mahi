@@ -89,6 +89,7 @@ class AgentRunner:
         task_id: str | None = None,
         context: str = "",
         temperature: float = 0.3,
+        num_predict: int | None = None,
     ) -> AgentResult:
         agent = self.registry.get(agent_id)
         validate_or_raise(payload, agent.input_schema, context=f"{agent.id} input")
@@ -99,7 +100,12 @@ class AgentRunner:
 
         for attempt in range(1, attempts + 1):
             try:
-                reply = self.llm.chat(messages, json_mode=True, temperature=temperature)
+                reply = self.llm.chat(
+                    messages,
+                    json_mode=True,
+                    temperature=temperature,
+                    num_predict=num_predict,
+                )
                 parsed = extract_json(reply.content)
                 errors = validate(parsed, agent.output_schema)
                 if errors:

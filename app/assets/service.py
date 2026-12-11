@@ -288,6 +288,11 @@ class AssetService:
             providers_used=tuple(sorted(providers_used)),
         )
 
+    def write_attribution(
+        self, task_dir: Path, assets: Sequence[ChosenAsset]
+    ) -> Path | None:
+        return self._write_attribution(task_dir, assets)
+
     def _write_attribution(
         self, task_dir: Path, assets: Sequence[ChosenAsset]
     ) -> Path | None:

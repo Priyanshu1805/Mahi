@@ -158,7 +158,7 @@ Implemented in this upgrade:
 | SEO metadata | Working | A17, deterministic fallback if the model fails |
 | Local browser dashboard | Working | `mahi dashboard`; `+ New Reel` opens a form and polls task steps |
 
-Still not implemented:
+Still not implemented at the end of MAHI 2.0 (superseded by section 14 where noted):
 
 - wake word, continuous listening, and speech-to-text;
 - generative image or video models (Flux, Stable Diffusion);
@@ -178,3 +178,71 @@ New risks:
 5. The factory is verified on Linux with FFmpeg 7.1.6. A real Windows render with the
    target GPU and a pulled model is still the final gate.
 
+
+## 14. MAHI 3.0 final upgrade (post-audit)
+
+Built on top of MAHI 2.0 for Windows 10/11, 8 GB RAM, and a 6–8 GB NVIDIA GPU.
+
+Implemented:
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Automated free setup | Working | `mahi setup --yes`; `app/setup/`; pinned downloads with SHA-256/size checks; `tests/test_setup.py` |
+| Wake words "Hey MAHI", "MAHI", "FRIDAY" | Working as a transcript gate | `app/voice/wake.py`; `tests/test_wake.py` |
+| Vosk STT with whisper.cpp fallback | Working when tools/models exist | `app/voice/stt.py`; `tests/test_stt.py` |
+| Full local voice turn | Working with mic + models | `app/voice/conversation.py`; `tests/test_voice_conversation.py`; `mahi voice test` |
+| Continuous listening | Working with `sounddevice` | `app/voice/listener.py`; `tests/test_listener.py` |
+| Recordings deleted unless kept | Working | `tests/test_listener.py`; `--keep-audio` opt-in |
+| Hindi/English Piper voices | Working when models exist | `tests/test_tts.py` |
+| Long-term memory | Working | Schema v2 `long_term_memory`; `tests/test_long_term_memory.py` |
+| ComfyUI/diffusers images | Optional | `tests/test_images.py`; factory integration test |
+| Windows app/command/file automation | Working, allow-listed, confirmed | `tests/test_automation.py` |
+| Playwright browser automation | Optional | `tests/test_automation.py`; `mahi browser` |
+| Webhook publishing | Optional, approval-gated | `tests/test_publishing.py` |
+| RTX 3050 / NVENC tuning | Detection working | `tests/test_hardware.py`; `mahi gpu status` |
+| Dashboard voice/memory/assets/queue | Working | `tests/test_dashboard.py` |
+| One heavy job at a time | Working | `app/core/resources.py`; LLM, STT, image generation, and renders share one gate |
+| Export cannot claim it published | Working | `tests/test_export.py::test_metadata_extras_cannot_mark_package_published` |
+
+Verification in this workspace: 267 tests pass, `ruff` is clean, and the release archive is
+rebuilt from the same tree. Tests use real local HTTP servers and real subprocesses for
+FFmpeg, Piper, whisper.cpp, ComfyUI, and the publishing webhook. The setup tests also
+download the pinned Vosk, Piper, and whisper.cpp files into a temporary folder and verify
+their real archive layouts. They use a fake microphone because `sounddevice` is not
+installed on this Linux workspace.
+
+Release archive: `dist/Mahi.zip` (153 files, about 344 KB); `dist/Mahi.zip.sha256` records
+the current SHA-256.
+
+Remaining target-PC gates (the setup downloads themselves were verified here):
+
+1. A real microphone recording through `sounddevice` and a real Vosk/whisper.cpp model.
+2. Real Piper English and Hindi models, including pronunciation quality.
+3. ComfyUI or diffusers with an SDXL/FLUX checkpoint on 6 GB VRAM.
+4. A real NVIDIA driver, `nvidia-smi`, and NVENC render.
+5. A real webhook endpoint for the intended social platform. Direct platform login and
+   upload are still not implemented.
+
+Run `scripts/verify_windows.ps1` on the target Windows PC. It opens microphone settings,
+runs `mahi setup --yes`, checks every model file, performs a real voice turn, checks
+browser and Windows automation, writes/recalls long-term memory, and verifies the image
+backend. It prints PASS/WARN/FAIL and exits nonzero on any failure.
+
+Honest limitations: wake words are matched after STT rather than by an always-on neural
+wake-word engine; generated video is not implemented; browser automation does not bypass
+logins or CAPTCHAs; social upload depends on a user-controlled webhook.
+
+## 14. GitHub update workflow
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Git repository | Present | `.git`, `.gitignore`, `.gitattributes` |
+| Update check | Working | `mahi check-update`; `app/update/service.py` |
+| Fast-forward update | Working | `mahi update`; refuses dirty or diverged trees |
+| Automatic pre-update backup | Working | `data/backups/mahi-before-update-*.zip`; source/config only |
+| Automatic dependency upgrade | Working | `pip install --upgrade -e .` and `requirements.txt` |
+| Release packaging | Working | `.github/workflows/release.yml`; `scripts/build_release.py` |
+| Update documentation | Working | `INSTALL-UPDATES.md` |
+
+The update path is pull-only. It never pushes to GitHub, never downloads a ZIP for
+routine updates, and never claims success when Git, the remote, or pip fails.

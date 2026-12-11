@@ -16,11 +16,12 @@ STOPWORDS = {
     "is", "it", "of", "on", "or", "that", "the", "to", "with", "your", "you",
     "this", "these", "those", "shot", "close", "up", "view", "scene", "video",
     "image", "photo", "footage", "clip", "showing", "shows", "person", "people",
+    "एक", "का", "की", "के", "को", "में", "पर", "से", "और", "है", "हैं", "यह", "वह",
 }
 
 
 def keywords(text: str, limit: int = 6) -> str:
-    words = re.findall(r"[a-zA-Z][a-zA-Z0-9]{1,}", str(text).lower())
+    words = re.findall(r"[a-zA-Z\u0900-\u097F][a-zA-Z0-9\u0900-\u097F']+", str(text).lower())
     seen: list[str] = []
     for word in words:
         if word in STOPWORDS or word in seen:

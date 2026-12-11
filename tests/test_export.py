@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from app.core.config import Settings
-from app.core.errors import ApprovalRequired, PathViolation
+from app.core.errors import ApprovalRequired, PathViolation, UsageError
 from app.integrations.export import ExportPackager
 from app.memory.db import Database
 from app.memory.tasks import TaskStatus, TaskStore
@@ -105,3 +105,27 @@ def test_export_validation_runs_with_engine(settings: Settings, clip_in_input: P
     result = packager.build(task_id, video_path=clip_in_input, caption="x")
     metadata = json.loads((result.package_dir / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["validation"]["has_video"] is True
+
+
+def test_metadata_extras_cannot_mark_package_published(
+    settings: Settings, clip_in_input: Path
+) -> None:
+    store, task_id = approved_store(settings.data_dir)
+    packager = ExportPackager(settings, store, PathGuard(settings.allowed_roots))
+    result = packager.build(
+        task_id,
+        video_path=clip_in_input,
+        caption="x",
+        metadata_extra={"published": True, "task_id": "spoofed", "factory": {"ok": True}},
+    )
+    metadata = json.loads((result.package_dir / "metadata.json").read_text(encoding="utf-8"))
+    assert metadata["published"] is False
+    assert metadata["task_id"] == task_id
+    assert metadata["factory"] == {"ok": True}
+
+
+def test_export_rejects_dot_extra_names(settings: Settings, clip_in_input: Path) -> None:
+    store, task_id = approved_store(settings.data_dir)
+    packager = ExportPackager(settings, store, PathGuard(settings.allowed_roots))
+    with pytest.raises(UsageError):
+        packager.build(task_id, video_path=clip_in_input, caption="x", extras={"..": clip_in_input})

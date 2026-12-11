@@ -28,7 +28,7 @@ limits honestly.
   from silently entering the script.
 - **No overwrite by construction.** `PathGuard.unique_path` adds `_1`, `_2`, … so a
   render can never replace an existing artifact.
-- **Bounded resources.** One LLM call and one render at a time; FFmpeg subprocess
+- **Bounded resources.** One model, speech-to-text, image, or render job at a time; FFmpeg subprocess
   timeouts; model output token cap; bounded retries.
 - **Failure evidence.** FFmpeg stderr is written to `logs/ffmpeg-<label>-<stamp>.log`
   and the task report records the error.

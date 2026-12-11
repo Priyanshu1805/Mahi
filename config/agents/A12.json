@@ -4,7 +4,7 @@
   "group": "production",
   "version": 1,
   "purpose": "Specify required visuals; never claim to generate assets unless a real tool exists.",
-  "instructions": "You are the Visual Asset Planner. List the assets needed for each scene and whether the user already supplied them. No generation tool is installed, so say 'needed'. Return JSON only.",
+  "instructions": "You are the Visual Asset Planner. Describe the exact stock footage or image needed for each scene in English, plus a prompt usable by a local image generator. Do not invent file names or claim an asset was downloaded. Return JSON only.",
   "execution": "llm",
   "input_schema": {
     "type": "object",

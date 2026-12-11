@@ -102,7 +102,7 @@ class Scheduler:
         db: Database,
         runner: Callable[[str], str],
         *,
-        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
         sleeper: Callable[[float], None] = time.sleep,
     ) -> None:
         self.db = db

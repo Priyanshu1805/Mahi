@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.errors import DependencyError, VideoError
+from app.core.resources import exclusive_compute
 from app.video.probe import MediaInfo, probe
 from app.video.profiles import VideoProfile
 
@@ -97,6 +98,7 @@ class FFmpegEngine:
         timeout_s: int = 1800,
         crf: int = 23,
         preset: str = "veryfast",
+        codec: str = "libx264",
         log_dir: Path | None = None,
         on_progress: Callable[[str], None] | None = None,
     ) -> None:
@@ -104,6 +106,7 @@ class FFmpegEngine:
         self.timeout_s = timeout_s
         self.crf = crf
         self.preset = preset
+        self.codec = codec
         self.log_dir = log_dir
         self.on_progress = on_progress or (lambda message: None)
 
@@ -118,6 +121,8 @@ class FFmpegEngine:
                 list(argv),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=self.timeout_s,
                 shell=False,
                 check=False,
@@ -126,6 +131,8 @@ class FFmpegEngine:
             raise DependencyError(
                 f"ffmpeg not found at '{self.tools.ffmpeg}'.", hint=INSTALL_HINT
             ) from exc
+        except OSError as exc:
+            raise DependencyError(f"Could not start FFmpeg: {exc}", hint=INSTALL_HINT) from exc
         except subprocess.TimeoutExpired as exc:
             self._write_failure_log(label, argv, f"Timed out after {self.timeout_s}s")
             raise VideoError(
@@ -171,15 +178,30 @@ class FFmpegEngine:
             raise VideoError("Refusing to write over the source media file.")
 
     def _encode_args(self) -> list[str]:
+        if self.codec == "h264_nvenc":
+            video = [
+                "-c:v",
+                "h264_nvenc",
+                "-preset",
+                "p4",
+                "-cq",
+                str(self.crf),
+                "-pix_fmt",
+                "yuv420p",
+            ]
+        else:
+            video = [
+                "-c:v",
+                "libx264",
+                "-preset",
+                self.preset,
+                "-crf",
+                str(self.crf),
+                "-pix_fmt",
+                "yuv420p",
+            ]
         return [
-            "-c:v",
-            "libx264",
-            "-preset",
-            self.preset,
-            "-crf",
-            str(self.crf),
-            "-pix_fmt",
-            "yuv420p",
+            *video,
             "-c:a",
             "aac",
             "-b:a",
@@ -207,16 +229,20 @@ class FFmpegEngine:
                 hint="MAHI renders one video at a time by default on 8 GB machines.",
             )
         try:
-            self._run(argv, label=label)
+            with exclusive_compute():
+                self._run(argv, label=label)
+            validation = self.validate(
+                output,
+                profile=profile,
+                expect_audio=expect_audio,
+                min_duration=min_duration,
+            )
+        except Exception:
+            output.unlink(missing_ok=True)
+            raise
         finally:
             _RENDER_LOCK.release()
 
-        validation = self.validate(
-            output,
-            profile=profile,
-            expect_audio=expect_audio,
-            min_duration=min_duration,
-        )
         after = (source.stat().st_size, source.stat().st_mtime_ns) if source.exists() else None
         source_unchanged = before is not None and before == after
         return RenderResult(

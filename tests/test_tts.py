@@ -66,3 +66,58 @@ def test_refuses_to_overwrite(fake_piper: tuple[Path, Path], tmp_path: Path) -> 
     output.write_bytes(b"x")
     with pytest.raises(TtsError):
         PiperTTS(binary, model).synthesize("hello", output)
+
+
+FAKE_MULTI = '''#!{python}
+import sys
+args = sys.argv[1:]
+model = args[args.index("--model") + 1]
+output = args[args.index("--output_file") + 1]
+text = sys.stdin.read()
+assert text.strip()
+with open(output, "wb") as handle:
+    handle.write(model.encode() + b" " + text.encode() + b" " + b"x" * 100)
+'''
+
+
+@pytest.fixture()
+def multi_piper(tmp_path: Path) -> tuple[Path, dict[str, Path]]:
+    if os.name != "posix":
+        pytest.skip("executable-script fixture is POSIX-only")
+    binary = tmp_path / "piper"
+    binary.write_text(FAKE_MULTI.format(python=sys.executable), encoding="utf-8")
+    binary.chmod(0o755)
+    voices = {}
+    for language in ("en", "hi"):
+        model = tmp_path / f"{language}.onnx"
+        model.write_bytes(b"model")
+        voices[language] = model
+    return binary, voices
+
+
+def test_multi_voice_selects_hindi(multi_piper, tmp_path: Path) -> None:
+    from app.voice.tts import MultiVoiceTTS
+
+    binary, voices = multi_piper
+    tts = MultiVoiceTTS(binary, voices)
+    assert tts.available is True
+    output = tts.synthesize("मुझे हिंदी वॉइसओवर चाहिए", tmp_path / "hi.wav")
+    assert str(voices["hi"]).encode() in output.read_bytes()
+
+
+def test_multi_voice_selects_english(multi_piper, tmp_path: Path) -> None:
+    from app.voice.tts import MultiVoiceTTS
+
+    binary, voices = multi_piper
+    tts = MultiVoiceTTS(binary, voices)
+    output = tts.synthesize("English voice", tmp_path / "en.wav")
+    assert str(voices["en"]).encode() in output.read_bytes()
+
+
+def test_multi_voice_missing_language_is_reported(multi_piper, tmp_path: Path) -> None:
+    from app.voice.tts import MultiVoiceTTS
+
+    binary, voices = multi_piper
+    tts = MultiVoiceTTS(binary, {"en": voices["en"]})
+    with pytest.raises(TtsError):
+        tts.synthesize("मुझे हिंदी चाहिए", tmp_path / "hi.wav")

@@ -4,7 +4,7 @@
   "group": "production",
   "version": 1,
   "purpose": "Convert an approved script into a scene-by-scene visual plan.",
-  "instructions": "You are the Storyboard Designer. Split the approved script into filmable scenes. Do not invent footage that does not exist; mark missing assets as needed. Return JSON only.",
+  "instructions": "You are the Storyboard Designer. Split the approved script into filmable scenes. Write each visual description in English so stock-footage search works; keep narration and on-screen text in the story language. Do not invent footage that does not exist. Return JSON only.",
   "execution": "llm",
   "input_schema": {
     "type": "object",

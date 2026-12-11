@@ -104,3 +104,111 @@ def test_dashboard_rejects_bad_json(dashboard) -> None:
     status, payload = _post(url + "/api/factory", b"not-json")
     assert status == 400
     assert "Invalid JSON" in payload["error"]
+
+
+def test_dashboard_has_voice_memory_assets_queue_panels(dashboard) -> None:
+    _server, _orchestrator, url = dashboard
+    _status, body = _get(url + "/")
+    html = body.decode("utf-8")
+    for marker in ("voice-btn", "memory-list", "asset-list", "queue-list", "generate-images"):
+        assert f'id="{marker}"' in html
+
+
+def test_dashboard_memory_crud(dashboard) -> None:
+    _server, _orchestrator, url = dashboard
+    status, created = _post(url + "/api/memory", {"text": "Prefers Hindi voice", "tags": ["voice"]})
+    assert status == 201
+    memory_id = created["id"]
+    status, body = _get(url + "/api/memory")
+    rows = json.loads(body)
+    assert status == 200
+    assert any(row["id"] == memory_id for row in rows)
+    request = urllib.request.Request(f"{url}/api/memory/{memory_id}", method="DELETE")
+    with urllib.request.urlopen(request, timeout=10) as response:
+        assert response.status == 200
+
+
+def test_dashboard_queue_publish_and_voice_status(dashboard) -> None:
+    _server, _orchestrator, url = dashboard
+    for path in ("/api/queue", "/api/publish", "/api/voice"):
+        status, body = _get(url + path)
+        assert status == 200
+        assert isinstance(json.loads(body), (list, dict))
+
+
+def test_dashboard_voice_endpoint_with_fake_stt(dashboard, tmp_path) -> None:
+    import base64
+    import wave
+
+    from app.voice.stt import Transcript
+
+    _server, orchestrator, url = dashboard
+    wav = tmp_path / "sample.wav"
+    with wave.open(str(wav), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16000)
+        handle.writeframes(b"\x00\x00" * 1600)
+
+    class FakeSTT:
+        name = "fake"
+        available = True
+
+        def status(self):
+            return {"backend": self.name, "available": True}
+
+        def transcribe(self, audio, language="auto"):
+            return Transcript("Hey MAHI make a reel", "en", self.name)
+
+    orchestrator.stt = FakeSTT()
+    status, payload = _post(
+        url + "/api/voice",
+        {"audio": base64.b64encode(wav.read_bytes()).decode(), "language": "auto"},
+    )
+    assert status == 200, payload
+    assert payload["wake"]["word"] == "hey mahi"
+    assert payload["command"] == "make a reel"
+
+
+def test_setup_wizard_page_and_status(dashboard) -> None:
+    _server, _orchestrator, url = dashboard
+    status, body = _get(url + "/setup")
+    html = body.decode("utf-8")
+    assert status == 200
+    for marker in ("setup-status", "setup-actions", "voice-test-btn", "api-keys", "setup-log"):
+        assert f'id="{marker}"' in html
+    assert "cdn." not in html
+    status, body = _get(url + "/api/setup/status")
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["checks"]
+    assert payload["api_keys"]["total"] == 3
+
+
+def test_setup_run_requires_confirmation_and_valid_action(dashboard) -> None:
+    _server, _orchestrator, url = dashboard
+    status, payload = _post(url + "/api/setup/run", {"action": "voice", "yes": False})
+    assert status == 400
+    assert "confirmation" in payload["error"].lower()
+    status, payload = _post(url + "/api/setup/run", {"action": "not-real", "yes": True})
+    assert status == 400
+
+
+def test_setup_api_keys_are_saved_and_masked(dashboard, settings) -> None:
+    _server, _orchestrator, url = dashboard
+    status, payload = _post(url + "/api/setup/api-keys", {"PEXELS_API_KEY": "local-test-key"})
+    assert status == 200
+    assert payload["saved"] == ["PEXELS_API_KEY"]
+    env_text = (settings.root / ".env").read_text(encoding="utf-8")
+    assert "PEXELS_API_KEY=local-test-key" in env_text
+    _status, body = _get(url + "/api/setup/status")
+    setup_payload = json.loads(body)
+    assert setup_payload["api_keys"]["masked"]["PEXELS_API_KEY"] == "***"
+    assert "local-test-key" not in body.decode("utf-8")
+
+
+def test_setup_voice_test_rejects_empty_audio(dashboard) -> None:
+    _server, _orchestrator, url = dashboard
+    status, payload = _post(url + "/api/voice/test", {"audio": "", "language": "auto"})
+    assert status == 400
+    assert "audio" in payload["error"].lower()
