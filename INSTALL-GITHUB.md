@@ -11,7 +11,7 @@ Install Git for Windows from <https://git-scm.com/download/win>, then clone the
 repository instead of downloading a ZIP:
 
 ```powershell
-cd C:\Ai_Agent
+cd C:\Users\Priyanshu\Desktop
 git clone https://github.com/Priyanshu1805/Mahi.git Mahi
 cd Mahi
 powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
@@ -26,7 +26,7 @@ Keep the old folder as a backup, clone the GitHub repository beside it, and copy
 your local settings and media into the clone:
 
 ```powershell
-cd C:\Ai_Agent
+cd C:\Users\Priyanshu\Desktop
 git clone https://github.com/Priyanshu1805/Mahi.git Mahi-git
 ```
 
