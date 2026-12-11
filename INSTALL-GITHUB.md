@@ -166,6 +166,18 @@ git pull --rebase origin main
 git push -u origin main
 ```
 
+If GitHub says `Permission ... denied` or `Password authentication is not supported`,
+refresh the Git credential:
+
+```powershell
+gh auth login
+gh auth setup-git
+git push -u origin main
+```
+
+For a fine-grained personal access token, grant **Contents: Read and write** on
+`Priyanshu1805/Mahi`, then use it as the Git password when prompted.
+
 MAHI never pushes, creates releases, or changes your GitHub account. Updates are
 pull-only.
 
