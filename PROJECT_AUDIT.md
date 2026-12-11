@@ -211,7 +211,7 @@ download the pinned Vosk, Piper, and whisper.cpp files into a temporary folder a
 their real archive layouts. They use a fake microphone because `sounddevice` is not
 installed on this Linux workspace.
 
-Release archive: `dist/Mahi.zip` (153 files, about 344 KB); `dist/Mahi.zip.sha256` records
+Release archive: `dist/Mahi.zip` (154 files, about 344 KB); `dist/Mahi.zip.sha256` records
 the current SHA-256.
 
 Remaining target-PC gates (the setup downloads themselves were verified here):
