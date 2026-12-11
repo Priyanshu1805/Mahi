@@ -149,6 +149,23 @@ git remote add origin https://github.com/Priyanshu1805/Mahi.git
 git remote -v
 ```
 
+## First push from the development computer
+
+GitHub needs a credential with **Contents: Read and write** permission. Use
+GitHub CLI, Git Credential Manager, or a personal access token.
+
+```powershell
+git remote set-url origin https://github.com/Priyanshu1805/Mahi.git
+git push -u origin main
+```
+
+If the repository already contains a README commit, rebase first:
+
+```powershell
+git pull --rebase origin main
+git push -u origin main
+```
+
 MAHI never pushes, creates releases, or changes your GitHub account. Updates are
 pull-only.
 

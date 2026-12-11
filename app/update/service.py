@@ -338,7 +338,7 @@ class UpdateService:
             if "not a git repository" in exc.message.lower():
                 hint = (
                     "This folder is not a Git checkout. Clone the GitHub repository once, "
-                    "then run mahi update. See INSTALL-UPDATES.md."
+                    "then run mahi update. See INSTALL-GITHUB.md."
                 )
             return replace(base, error=exc.message, hint=hint)
         if repo_root != self.root:
@@ -359,8 +359,9 @@ class UpdateService:
                     f"Details: {exc.message}"
                 ),
             )
+        current_branch = self._current_branch()
+        base = replace(base, remote_url=remote_url, current_branch=current_branch)
         try:
-            current_branch = self._current_branch()
             self._git(
                 "fetch",
                 "--prune",
