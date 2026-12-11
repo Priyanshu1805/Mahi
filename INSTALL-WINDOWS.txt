@@ -1,0 +1,196 @@
+MAHI AI — install on this laptop (Windows, C: drive only)
+============================================================
+
+You do not need a D: drive. Everything lives in one folder:
+
+    C:\Users\Priyanshu\Desktop\Mahi
+
+STEP 0 — Install Git and clone MAHI (recommended)
+-------------------------------------------------
+Install Git for Windows once:
+
+    winget install --id Git.Git -e
+
+Close and reopen PowerShell, then clone the GitHub repository:
+
+    cd C:\Users\Priyanshu\Desktop
+    git clone https://github.com/Priyanshu1805/Mahi.git Mahi
+    cd Mahi
+
+This gives you `mahi check-update` and `mahi update`, so future updates do not
+need another ZIP download. See INSTALL-GITHUB.md for details.
+
+Offline alternative: extract Mahi.zip so that this file ends up here:
+
+    C:\Users\Priyanshu\Desktop\Mahi\INSTALL-WINDOWS.txt
+
+You can migrate that folder to Git later; INSTALL-GITHUB.md explains how.
+
+STEP 1 — Python 3.12
+--------------------
+Install from https://www.python.org/downloads/windows/
+Tick "Add python.exe to PATH" during setup.
+Check in a new PowerShell window:
+
+    py -3.12 --version
+
+STEP 2 — FFmpeg
+---------------
+In PowerShell:
+
+    winget install --id Gyan.FFmpeg -e
+
+Close and reopen PowerShell, then check:
+
+    ffmpeg -version
+
+STEP 3 — Ollama and a small model
+---------------------------------
+Install Ollama from https://ollama.com/download/windows
+Then, in PowerShell:
+
+    ollama pull qwen2.5:3b
+
+STEP 4 — Install MAHI and its local models
+------------------------------------------
+In PowerShell:
+
+    cd C:\Users\Priyanshu\Desktop\Mahi
+    py -3.12 -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    python -m pip install -e .
+
+    mahi setup --yes
+
+`mahi setup --yes` is the single confirmation for free Python packages, pinned
+Vosk/Whisper/Piper models, and winget installs for FFmpeg/Ollama when missing.
+It writes the model paths into config\config.toml automatically. No paid API is used.
+
+Then run:
+
+    mahi doctor
+    mahi voice status
+    mahi check-update
+
+When an update is available, run:
+
+    mahi update --yes
+
+MAHI backs up source/config first, fast-forwards Git, and upgrades dependencies.
+
+Every required line should say [ok]. Optional lines may say [warn] until you add free
+stock API keys or enable image generation. [FAIL] always needs attention.
+
+For a real hardware test, run:
+
+    powershell -ExecutionPolicy Bypass -File .\scripts\verify_windows.ps1
+
+If PowerShell blocks the activate script, run once:
+
+    Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+
+STEP 5 — First reel
+-------------------
+Story to a complete reel (no footage needed):
+
+    mahi ask "Explain what you can do"
+    mahi factory "30 second reel about the future of AI jobs"
+    mahi task status <TASK_ID>
+    mahi task approve <TASK_ID>
+
+With your own footage:
+
+    mahi video probe input\yourclip.mp4
+    mahi task "Create a 30 second reel about grind size" --footage input\yourclip.mp4 --sources notes.txt
+    mahi task status <TASK_ID>
+    mahi task approve <TASK_ID>
+
+Without --yes, MAHI shows the plan and asks before using the model or rendering.
+The factory pauses for approval after rendering; approve exports the package.
+
+STEP 6 — Optional assets and voice
+----------------------------------
+Put your own images or clips in:
+
+    C:\Users\Priyanshu\Desktop\Mahi\assets\library
+
+MAHI matches them by filename. For free stock footage, open the setup page:
+
+    mahi dashboard
+
+Then click Setup (http://127.0.0.1:8765/setup) and paste your free Pexels/Pixabay/
+Unsplash keys. They are stored in the git-ignored .env file. Or set them in PowerShell:
+
+    $env:PEXELS_API_KEY = "..."
+    mahi assets status
+
+Voice setup is automated:
+
+    mahi voice setup --yes
+    mahi voice status
+    mahi voice test --seconds 6
+
+The setup downloads Vosk English/Hindi, whisper.cpp plus a multilingual model, and
+Piper English/Hindi voices. It writes config\config.toml for you. Allow microphone
+access once in Windows Settings > Privacy > Microphone. The real test reports each
+stage: microphone, STT, wake word, Ollama answer, and Piper audio.
+
+Wake words are "Hey MAHI", "MAHI", and "FRIDAY". They are matched in the transcript after
+local STT, not by an always-on neural detector. Recorded audio is deleted after
+transcription unless you pass --keep-audio (or set voice.keep_audio = true).
+
+The dashboard setup page also has a browser microphone test and readiness checks.
+
+For local AI images (optional), install ComfyUI and an SDXL/FLUX checkpoint. Then edit
+config\config.toml:
+
+    [images]
+    enabled = true
+    backend = "comfyui"
+    model = "sd_xl_base_1.0.safetensors"
+    comfyui_url = "http://127.0.0.1:8188"
+    comfyui_workflow = "config/comfyui_workflow.json"
+
+Run "mahi images status". Stop Ollama before a FLUX/SDXL batch on a 6 GB card. Use
+"mahi factory "..." --generate-images" only when you have VRAM to spare.
+
+For an existing n8n/Make/bot webhook (optional):
+
+    [publishing]
+    enabled = true
+    webhook_url = "http://127.0.0.1:5678/webhook/mahi"
+
+Then "mahi publish <TASK_ID> --yes" sends an approved package.
+
+STEP 7 — Dashboard
+------------------
+    mahi dashboard --open
+
+The + New Reel button opens the form. The dashboard is a local page at
+http://127.0.0.1:8765; close the PowerShell window to stop it.
+
+WHAT IS NOT INCLUDED
+--------------------
+- Always-on neural wake-word detection: wake words are matched after local STT.
+- Generative video: images are optional and require ComfyUI/diffusers; text cards
+  remain the zero-dependency fallback.
+- Desktop app: the dashboard is a local browser page, not a native desktop shell.
+- Live web browsing: the factory uses your story prompt; task mode uses your notes.
+- Icons8 and YouTube Search APIs: they need keys, quotas, or paid access; use Pexels,
+  Pixabay, Unsplash, or the local library instead.
+- Coqui TTS and openWakeWord: Piper TTS and a transcript-based wake-word gate are used.
+- Direct Instagram/YouTube/TikTok login and upload: MAHI can send an approved package
+  to a webhook you control, but it does not log in to social platforms.
+- Bypassing logins or CAPTCHAs in the optional browser automation.
+
+MORE HELP
+---------
+README.md          full command reference and troubleshooting
+PROJECT_AUDIT.md   environment audit and honest phase status
+docs\PHASES.md     what was tested, what was not
+docs\SECURITY.md   safety model
+
+Run the tests any time:
+
+    python -m pip install -r requirements-dev.txt
+    python -m pytest

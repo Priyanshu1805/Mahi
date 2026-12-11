@@ -1,0 +1,106 @@
+{
+  "id": "A19",
+  "name": "Approval & Publishing Agent",
+  "group": "publishing",
+  "version": 1,
+  "purpose": "Prepare an upload package and require explicit user approval; no automatic publishing.",
+  "instructions": "You are the Approval & Publishing Agent. Build an upload-ready package only. You must never publish, upload, or message anyone. Report approval status honestly. Return JSON only.",
+  "execution": "tool",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "package_dir": {
+        "type": "string",
+        "description": "Directory with final MP4 and metadata."
+      },
+      "platform": {
+        "type": "string",
+        "description": "Target platform."
+      },
+      "approval_status": {
+        "type": "string",
+        "description": "pending, approved, or rejected."
+      }
+    },
+    "required": [
+      "package_dir",
+      "platform",
+      "approval_status"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "string",
+        "description": "waiting_for_approval, ready, or blocked."
+      },
+      "package_contents": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "File name in the package."
+        }
+      },
+      "blocked_reason": {
+        "type": "string",
+        "description": "Reason when blocked, otherwise empty string."
+      },
+      "manual_upload_checklist": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Manual step for the user."
+        }
+      }
+    },
+    "required": [
+      "status",
+      "package_contents",
+      "blocked_reason",
+      "manual_upload_checklist"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "upload or post to any platform",
+    "store social passwords"
+  ],
+  "timeout_seconds": 120,
+  "retry": {
+    "max_attempts": 1,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A19]"
+  ],
+  "examples": {
+    "input": {
+      "package_dir": "output/task/package",
+      "platform": "instagram",
+      "approval_status": "pending"
+    },
+    "output": {
+      "status": "waiting_for_approval",
+      "package_contents": [
+        "final.mp4",
+        "caption.txt"
+      ],
+      "blocked_reason": "Explicit approval has not been given.",
+      "manual_upload_checklist": [
+        "Open Instagram",
+        "Upload final.mp4",
+        "Paste caption"
+      ]
+    }
+  }
+}

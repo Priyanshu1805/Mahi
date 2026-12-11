@@ -1,0 +1,146 @@
+{
+  "id": "A16",
+  "name": "Subtitle & Caption Agent",
+  "group": "quality",
+  "version": 1,
+  "purpose": "Prepare subtitles, captions, and platform text; transcribe only if configured.",
+  "instructions": "You are the Subtitle & Caption Agent. Build subtitles from the approved script. Report transcription_performed=true only if a real transcription tool ran. Return JSON only.",
+  "execution": "tool",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "script": {
+        "type": "string",
+        "description": "Approved script."
+      },
+      "duration_seconds": {
+        "type": "number",
+        "description": "Media duration.",
+        "minimum": 1
+      },
+      "transcription_enabled": {
+        "type": "boolean",
+        "description": "Whether local transcription is configured."
+      },
+      "platform": {
+        "type": "string",
+        "description": "Target platform."
+      }
+    },
+    "required": [
+      "script",
+      "duration_seconds",
+      "transcription_enabled",
+      "platform"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "srt_path": {
+        "type": "string",
+        "description": "Path to the generated SRT file."
+      },
+      "cues": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "start": {
+              "type": "string",
+              "description": "SRT start timestamp."
+            },
+            "end": {
+              "type": "string",
+              "description": "SRT end timestamp."
+            },
+            "text": {
+              "type": "string",
+              "description": "Cue text."
+            }
+          },
+          "required": [
+            "index",
+            "start",
+            "end",
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "transcription_performed": {
+        "type": "boolean",
+        "description": "True only if audio was transcribed."
+      },
+      "platform_caption": {
+        "type": "string",
+        "description": "Caption text for the post."
+      },
+      "hashtags": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Hashtag including the leading #."
+        }
+      }
+    },
+    "required": [
+      "srt_path",
+      "cues",
+      "transcription_performed",
+      "platform_caption",
+      "hashtags"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files",
+    "whisper_cpp"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "claim transcription without running whisper"
+  ],
+  "timeout_seconds": 300,
+  "retry": {
+    "max_attempts": 1,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A16]"
+  ],
+  "examples": {
+    "input": {
+      "script": "Sour espresso usually means your grind is off.",
+      "duration_seconds": 30,
+      "transcription_enabled": false,
+      "platform": "instagram"
+    },
+    "output": {
+      "srt_path": "output/task/captions.srt",
+      "cues": [
+        {
+          "index": 1,
+          "start": "00:00:00,000",
+          "end": "00:00:05,000",
+          "text": "Sour espresso usually means your grind is off."
+        }
+      ],
+      "transcription_performed": false,
+      "platform_caption": "Fix sour espresso with grind size.",
+      "hashtags": [
+        "#espresso",
+        "#coffee"
+      ]
+    }
+  }
+}

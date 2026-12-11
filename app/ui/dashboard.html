@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MAHI Content Factory</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: #121a2e;
+    --panel-2: #172139;
+    --line: #26324d;
+    --text: #e7edf8;
+    --muted: #93a1bd;
+    --accent: #5eead4;
+    --accent-2: #38bdf8;
+    --warn: #fbbf24;
+    --bad: #fb7185;
+    --good: #34d399;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background:
+      radial-gradient(1100px 600px at 10% -10%, #1b2b4d 0%, transparent 60%),
+      radial-gradient(900px 500px at 110% 10%, #12324a 0%, transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    padding: 22px 28px; border-bottom: 1px solid var(--line);
+    background: rgba(10, 16, 32, 0.75); backdrop-filter: blur(12px);
+    position: sticky; top: 0; z-index: 5;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; margin-right: auto; }
+  .mark {
+    width: 42px; height: 42px; border-radius: 13px;
+    display: grid; place-items: center; font-weight: 800; letter-spacing: 0.5px;
+    color: #04121a; background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 8px 24px rgba(56, 189, 248, 0.28);
+  }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+  .brand p { margin: 0; color: var(--muted); font-size: 12px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip {
+    border: 1px solid var(--line); background: var(--panel);
+    color: var(--muted); padding: 6px 10px; border-radius: 999px; font-size: 12px;
+  }
+  .chip strong { color: var(--text); font-weight: 600; }
+  .chip.good { border-color: rgba(52, 211, 153, 0.45); color: var(--good); }
+  .chip.warn { border-color: rgba(251, 191, 36, 0.45); color: var(--warn); }
+  button {
+    font: inherit; color: inherit; cursor: pointer; border-radius: 11px;
+    border: 1px solid var(--line); background: var(--panel-2); padding: 9px 14px;
+    transition: transform 0.06s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+  button:hover { border-color: #3b4d74; background: #1b2742; }
+  button:active { transform: translateY(1px); }
+  button.primary {
+    border: 0; color: #04121a; font-weight: 700;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 8px 22px rgba(56, 189, 248, 0.24);
+  }
+  button.ghost { background: transparent; }
+  button.danger { color: var(--bad); border-color: rgba(251, 113, 133, 0.4); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .plus {
+    width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center;
+    background: rgba(4, 18, 26, 0.16); font-size: 16px; line-height: 1; margin-right: 6px;
+  }
+  main {
+    display: grid; grid-template-columns: minmax(320px, 1.05fr) minmax(360px, 1fr);
+    gap: 18px; padding: 22px 28px 40px; max-width: 1280px; margin: 0 auto;
+  }
+  .panel {
+    background: linear-gradient(180deg, rgba(23, 33, 57, 0.92), rgba(18, 26, 46, 0.92));
+    border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25); overflow: hidden;
+  }
+  .panel h2 {
+    margin: 0; padding: 16px 18px; font-size: 13px; letter-spacing: 1.2px;
+    text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line);
+  }
+  .task-list { max-height: 66vh; overflow: auto; }
+  .task {
+    display: grid; grid-template-columns: 1fr auto; gap: 6px 12px;
+    padding: 13px 18px; border-bottom: 1px solid rgba(38, 50, 77, 0.65);
+    cursor: pointer; transition: background 0.15s ease;
+  }
+  .task:hover, .task.selected { background: rgba(94, 234, 212, 0.06); }
+  .task .cmd { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task .meta { color: var(--muted); font-size: 12px; grid-column: 1 / -1; }
+  .badge {
+    align-self: start; padding: 4px 9px; border-radius: 999px; font-size: 11px;
+    border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+  }
+  .badge.waiting_for_approval { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
+  .badge.completed { color: var(--good); border-color: rgba(52, 211, 153, 0.45); }
+  .badge.failed, .badge.cancelled { color: var(--bad); border-color: rgba(251, 113, 133, 0.45); }
+  .badge.running, .badge.queued { color: var(--accent-2); border-color: rgba(56, 189, 248, 0.45); }
+  .detail { padding: 18px; }
+  .empty { color: var(--muted); padding: 26px 18px; text-align: center; }
+  .steps { display: grid; gap: 8px; margin: 14px 0 18px; }
+  .step {
+    display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; align-items: center;
+    padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: rgba(10, 16, 32, 0.35);
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #475569; margin-left: 7px; }
+  .dot.completed { background: var(--good); box-shadow: 0 0 10px rgba(52, 211, 153, 0.5); }
+  .dot.running { background: var(--accent-2); animation: pulse 1.2s infinite; }
+  .dot.failed { background: var(--bad); }
+  .dot.skipped { background: var(--warn); }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .step .name { font-size: 13px; }
+  .step .role { color: var(--muted); font-size: 11px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+  .meta-grid div { background: rgba(10, 16, 32, 0.35); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; }
+  .meta-grid span { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; }
+  .meta-grid strong { font-size: 13px; word-break: break-word; }
+  .limitations { margin: 12px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
+  dialog {
+    border: 1px solid var(--line); border-radius: 18px; background: #0f172a; color: var(--text);
+    width: min(560px, calc(100vw - 32px)); padding: 0; box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+  }
+  dialog::backdrop { background: rgba(3, 7, 18, 0.72); backdrop-filter: blur(4px); }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--line); }
+  .modal-head h3 { margin: 0; font-size: 16px; }
+  .modal-body { padding: 18px 20px 20px; display: grid; gap: 14px; }
+  label { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+  textarea, input, select {
+    width: 100%; font: inherit; color: var(--text); background: #0b1224;
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  }
+  textarea { min-height: 92px; resize: vertical; }
+  .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .checks { display: flex; gap: 18px; flex-wrap: wrap; }
+  .checks label { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
+  .checks input { width: auto; }
+  .toast {
+    position: fixed; right: 22px; bottom: 22px; max-width: 380px; padding: 12px 16px;
+    border-radius: 12px; border: 1px solid var(--line); background: #101b33; color: var(--text);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); opacity: 0; transform: translateY(8px);
+    transition: 0.2s ease; pointer-events: none; z-index: 20;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.bad { border-color: rgba(251, 113, 133, 0.5); }
+  .lower {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px; padding: 0 28px 40px; max-width: 1280px; margin: 0 auto;
+  }
+  .mini { padding: 14px 18px; display: grid; gap: 10px; }
+  .mini input { min-width: 0; }
+  .mini .list { display: grid; gap: 7px; max-height: 240px; overflow: auto; }
+  .mini .item {
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px;
+    font-size: 12px; color: var(--muted); word-break: break-word;
+  }
+  .mini .item strong { color: var(--text); }
+  .inline { display: flex; gap: 8px; }
+  .inline input { flex: 1; }
+  @media (max-width: 860px) {
+    .lower { grid-template-columns: 1fr; padding: 0 16px 24px; }
+    main { grid-template-columns: 1fr; padding: 16px; }
+    header { padding: 16px; }
+    .row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="mark">M</div>
+    <div>
+      <h1>MAHI Content Factory</h1>
+      <p>Local-first. Your machine. Your files.</p>
+    </div>
+  </div>
+  <div class="chips" id="chips"></div>
+  <button id="setup-btn" title="Open the setup wizard" onclick="location.href='/setup'">Setup</button>
+  <button id="voice-btn" title="Record a voice command">🎙 Voice</button>
+  <button class="primary" id="new-reel" aria-haspopup="dialog">
+    <span class="plus" aria-hidden="true">+</span>New Reel
+  </button>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Tasks</h2>
+    <div class="task-list" id="task-list"><div class="empty">Loading…</div></div>
+  </section>
+  <section class="panel">
+    <h2>Task detail</h2>
+    <div class="detail" id="detail">
+      <div class="empty">Select a task, or press <strong>+ New Reel</strong>.</div>
+    </div>
+  </section>
+</main>
+
+<div class="lower">
+  <section class="panel">
+    <h2>Memory</h2>
+    <div class="mini">
+      <div class="inline">
+        <input id="memory-text" placeholder="Remember a preference or fact…">
+        <button id="memory-save">Save</button>
+      </div>
+      <div class="list" id="memory-list"><div class="empty">No memories yet.</div></div>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Assets</h2>
+    <div class="mini">
+      <div class="inline">
+        <input id="asset-query" placeholder="Search stock or library…">
+        <button id="asset-search">Search</button>
+      </div>
+      <div class="list" id="asset-list"><div class="empty">Loading…</div></div>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Render queue</h2>
+    <div class="mini">
+      <div class="list" id="queue-list"><div class="empty">Nothing queued.</div></div>
+    </div>
+  </section>
+</div>
+
+<dialog id="reel-dialog" aria-labelledby="dialog-title">
+  <form method="dialog" id="reel-form">
+    <div class="modal-head">
+      <h3 id="dialog-title">New reel</h3>
+      <button type="button" class="ghost" id="close-dialog" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <label>Story or topic
+        <textarea id="story" required placeholder="A poor student learns AI, starts freelancing, and earns money."></textarea>
+      </label>
+      <div class="row">
+        <label>Duration (seconds)
+          <input id="duration" type="number" min="5" max="180" value="30">
+        </label>
+        <label>Profile
+          <select id="profile">
+            <option value="vertical_720">Vertical 720p</option>
+            <option value="vertical_1080">Vertical 1080p</option>
+            <option value="square_1080">Square 1080p</option>
+            <option value="landscape_1080">Landscape 1080p</option>
+          </select>
+        </label>
+        <label>Platform
+          <select id="platform">
+            <option value="instagram">Instagram</option>
+            <option value="youtube">YouTube Shorts</option>
+            <option value="tiktok">TikTok</option>
+            <option value="facebook">Facebook</option>
+          </select>
+        </label>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="voice"> Piper voiceover (if installed)</label>
+        <label><input type="checkbox" id="remote" checked> Free stock assets</label>
+        <label><input type="checkbox" id="burn" checked> Burn captions</label>
+        <label><input type="checkbox" id="generate-images"> Local AI images (FLUX/SDXL)</label>
+      </div>
+      <div class="actions">
+        <button class="primary" type="submit" id="start-reel">Start factory</button>
+        <button class="ghost" type="button" id="cancel-dialog">Cancel</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let selected = null;
+let statusPayload = null;
+
+function toast(message, bad = false) {
+  const el = $("toast");
+  el.textContent = message;
+  el.classList.toggle("bad", bad);
+  el.classList.add("show");
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.classList.remove("show"), 4200);
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || `Request failed (${response.status})`);
+  }
+  return data;
+}
+
+function chip(text, kind = "") {
+  const span = document.createElement("span");
+  span.className = `chip ${kind}`;
+  span.innerHTML = text;
+  return span;
+}
+
+function renderStatus(payload) {
+  statusPayload = payload;
+  const chips = $("chips");
+  chips.textContent = "";
+  const status = payload.status || {};
+  const assets = payload.assets || {};
+  const enabled = (assets.providers || []).filter((p) => p.enabled).length;
+  chips.append(chip(`model <strong>${status.model || "?"}</strong>`));
+  chips.append(chip(`ffmpeg <strong>${(status.ffmpeg || "?").split(/[\\\\/]/).pop()}</strong>`,
+    status.ffmpeg && status.ffmpeg !== "not installed" ? "good" : "warn"));
+  chips.append(status.gpu
+    ? chip(`gpu <strong>${status.gpu.name}</strong>`, "good")
+    : chip("gpu <strong>cpu</strong>", "warn"));
+  chips.append(chip(`voice <strong>${status.voice && status.voice.available ? "on" : "off"}</strong>`,
+    status.voice && status.voice.available ? "good" : "warn"));
+  chips.append(chip(`assets <strong>${enabled} provider${enabled === 1 ? "" : "s"}</strong>`,
+    enabled ? "good" : "warn"));
+  if (payload.active_task) {
+    chips.append(chip(`rendering <strong>${payload.active_task}</strong>`, "warn"));
+  }
+}
+
+function renderTasks(tasks) {
+  const list = $("task-list");
+  if (!tasks.length) {
+    list.innerHTML = '<div class="empty">No tasks yet. Press <strong>+ New Reel</strong>.</div>';
+    return;
+  }
+  list.textContent = "";
+  for (const task of tasks) {
+    const row = document.createElement("div");
+    row.className = "task" + (task.id === selected ? " selected" : "");
+    row.tabIndex = 0;
+    row.innerHTML = `<div class="cmd"></div><div class="badge ${task.status}">${task.status.replaceAll("_", " ")}</div>
+      <div class="meta"></div>`;
+    row.querySelector(".cmd").textContent = task.command;
+    row.querySelector(".meta").textContent = `${task.id} · ${task.created_at}`;
+    row.addEventListener("click", () => selectTask(task.id));
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") selectTask(task.id);
+    });
+    list.append(row);
+  }
+}
+
+async function selectTask(taskId) {
+  selected = taskId;
+  await loadTasks();
+  await loadDetail();
+}
+
+function stepRow(step) {
+  const div = document.createElement("div");
+  div.className = "step";
+  div.innerHTML = `<div class="dot ${step.status}"></div>
+    <div><div class="name"></div><div class="role"></div></div>
+    <div class="role"></div>`;
+  div.querySelector(".name").textContent = step.name;
+  const roles = div.querySelectorAll(".role");
+  roles[0].textContent = step.role_id || "orchestrator";
+  roles[1].textContent = step.status;
+  return div;
+}
+
+async function loadDetail() {
+  if (!selected) return;
+  const detail = $("detail");
+  try {
+    const payload = await api(`/api/tasks/${selected}`);
+    const task = payload.task;
+    const result = task.result || {};
+    const artifacts = result.artifacts || {};
+    detail.textContent = "";
+
+    const title = document.createElement("div");
+    title.innerHTML = `<div class="cmd" style="font-weight:700;font-size:15px"></div>
+      <div class="meta" style="color:var(--muted);font-size:12px"></div>`;
+    title.querySelector(".cmd").textContent = task.command;
+    title.querySelector(".meta").textContent = `${task.id} · ${task.status.replaceAll("_", " ")}`;
+    detail.append(title);
+
+    const grid = document.createElement("div");
+    grid.className = "meta-grid";
+    for (const [label, value] of [
+      ["Scenes", result.scene_count ?? "—"],
+      ["Duration", result.duration_seconds ? `${result.duration_seconds}s` : "—"],
+      ["Voiceover", result.voiceover ? "yes" : "no"],
+      ["Captions", result.captions_burned ? "burned" : "no"],
+    ]) {
+      const box = document.createElement("div");
+      box.innerHTML = `<span></span><strong></strong>`;
+      box.querySelector("span").textContent = label;
+      box.querySelector("strong").textContent = value;
+      grid.append(box);
+    }
+    detail.append(grid);
+
+    const steps = document.createElement("div");
+    steps.className = "steps";
+    for (const step of payload.steps || []) steps.append(stepRow(step));
+    detail.append(steps);
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    if (task.status === "waiting_for_approval") {
+      const approve = document.createElement("button");
+      approve.className = "primary";
+      approve.textContent = "Approve and export";
+      approve.addEventListener("click", () => act("approve"));
+      const reject = document.createElement("button");
+      reject.className = "danger";
+      reject.textContent = "Reject";
+      reject.addEventListener("click", () => act("reject"));
+      actions.append(approve, reject);
+    }
+    if (task.status === "completed") {
+      const publish = document.createElement("button");
+      publish.className = "primary";
+      publish.textContent = "Publish via webhook";
+      publish.addEventListener("click", () => publishTask());
+      actions.append(publish);
+    }
+    if (["running", "queued"].includes(task.status)) {
+      const cancel = document.createElement("button");
+      cancel.className = "danger";
+      cancel.textContent = "Cancel";
+      cancel.addEventListener("click", () => act("cancel"));
+      actions.append(cancel);
+    }
+    if (actions.children.length) detail.append(actions);
+
+    if (artifacts.video) {
+      const video = document.createElement("div");
+      video.className = "meta-grid";
+      video.innerHTML = `<div><span>Draft</span><strong></strong></div>
+        <div><span>Attribution</span><strong></strong></div>`;
+      video.querySelectorAll("strong")[0].textContent = artifacts.video;
+      video.querySelectorAll("strong")[1].textContent = artifacts.attribution || "—";
+      detail.append(video);
+    }
+    const limitations = result.limitations || [];
+    if (limitations.length) {
+      const list = document.createElement("ul");
+      list.className = "limitations";
+      for (const item of limitations) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        list.append(li);
+      }
+      detail.append(list);
+    }
+  } catch (error) {
+    detail.innerHTML = `<div class="empty">Could not load task.</div>`;
+  }
+}
+
+async function act(action) {
+  if (!selected) return;
+  try {
+    const payload = await api(`/api/tasks/${selected}/${action}`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    const labels = { approve: "Approved. Exporting package…", reject: "Task rejected.", cancel: "Task cancelled." };
+    toast(labels[action] || "Done.");
+    await refresh();
+    if (payload && payload.package_dir) toast(`Package: ${payload.package_dir}`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+async function publishTask() {
+  if (!selected) return;
+  if (!confirm("Publish this approved task through the configured webhook? MAHI will upload the final video.")) {
+    return;
+  }
+  try {
+    const result = await api(`/api/publish/${selected}`, { method: "POST", body: JSON.stringify({}) });
+    toast(`Published via ${result.endpoint}`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+async function loadTasks() {
+  const tasks = await api("/api/tasks");
+  renderTasks(tasks);
+}
+
+async function loadMemory() {
+  const rows = await api("/api/memory");
+  const list = $("memory-list");
+  list.textContent = "";
+  if (!rows.length) {
+    list.innerHTML = '<div class="empty">No memories yet.</div>';
+    return;
+  }
+  for (const row of rows) {
+    const item = document.createElement("div");
+    item.className = "item";
+    item.innerHTML = `<strong>#${row.id} [${row.kind}]</strong> `;
+    item.append(document.createTextNode(row.text));
+    list.append(item);
+  }
+}
+
+async function loadAssets() {
+  const data = await api("/api/assets");
+  const list = $("asset-list");
+  list.textContent = "";
+  const files = data.files || [];
+  const providers = (data.providers || []).filter((p) => p.enabled).map((p) => p.name);
+  const head = document.createElement("div");
+  head.className = "item";
+  head.textContent = `${files.length} local file(s); providers: ${providers.join(", ") || "none"}`;
+  list.append(head);
+  for (const file of files.slice(0, 20)) {
+    const item = document.createElement("div");
+    item.className = "item";
+    item.textContent = file.split(/[\\/]/).pop();
+    list.append(item);
+  }
+}
+
+async function loadQueue() {
+  const tasks = await api("/api/queue");
+  const list = $("queue-list");
+  list.textContent = "";
+  if (!tasks.length) {
+    list.innerHTML = '<div class="empty">Nothing queued.</div>';
+    return;
+  }
+  for (const task of tasks) {
+    const item = document.createElement("div");
+    item.className = "item";
+    item.innerHTML = `<strong>${task.status}</strong> `;
+    item.append(document.createTextNode(task.command.slice(0, 70)));
+    list.append(item);
+  }
+}
+
+async function refresh() {
+  try {
+    const payload = await api("/api/status");
+    renderStatus(payload);
+    await loadTasks();
+    await loadDetail();
+    await loadMemory();
+    await loadAssets();
+    await loadQueue();
+  } catch (error) {
+    toast("Dashboard cannot reach MAHI.", true);
+  }
+}
+
+function toBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const size = 0x8000;
+  for (let i = 0; i < bytes.length; i += size) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + size));
+  }
+  return btoa(binary);
+}
+
+let recorder = null;
+let voiceChunks = [];
+$("voice-btn").addEventListener("click", async () => {
+  if (recorder && recorder.state === "recording") {
+    recorder.stop();
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast("This browser has no microphone API.", true);
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recorder = new MediaRecorder(stream);
+    voiceChunks = [];
+    recorder.ondataavailable = (event) => { if (event.data.size) voiceChunks.push(event.data); };
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((track) => track.stop());
+      $("voice-btn").textContent = "🎙 Voice";
+      const blob = new Blob(voiceChunks, { type: recorder.mimeType || "audio/webm" });
+      const buffer = await blob.arrayBuffer();
+      try {
+        toast("Transcribing locally…");
+        const result = await api("/api/voice", {
+          method: "POST",
+          body: JSON.stringify({ audio: toBase64(buffer), language: "auto" }),
+        });
+        toast(`Heard: ${result.transcript.text}`);
+        if (result.command) {
+          $("story").value = result.command;
+          $("reel-dialog").showModal();
+        }
+      } catch (error) {
+        toast(error.message, true);
+      }
+    };
+    recorder.start();
+    $("voice-btn").textContent = "⏹ Stop";
+    setTimeout(() => { if (recorder && recorder.state === "recording") recorder.stop(); }, 8000);
+  } catch (error) {
+    toast("Microphone permission was denied.", true);
+  }
+});
+
+$("memory-save").addEventListener("click", async () => {
+  const text = $("memory-text").value.trim();
+  if (!text) return;
+  try {
+    await api("/api/memory", { method: "POST", body: JSON.stringify({ text }) });
+    $("memory-text").value = "";
+    toast("Saved to long-term memory.");
+    await loadMemory();
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
+
+$("asset-search").addEventListener("click", async () => {
+  const query = $("asset-query").value.trim();
+  if (!query) return;
+  try {
+    const rows = await api("/api/assets/search", {
+      method: "POST",
+      body: JSON.stringify({ query, kind: "image", remote: true }),
+    });
+    const list = $("asset-list");
+    list.textContent = "";
+    if (!rows.length) {
+      list.innerHTML = '<div class="empty">No matches. Add files to assets/library.</div>';
+      return;
+    }
+    for (const row of rows) {
+      const item = document.createElement("div");
+      item.className = "item";
+      item.textContent = `${row.provider} · ${row.kind} · ${row.author || "unknown"} · ${row.download_url || row.local_path || ""}`;
+      list.append(item);
+    }
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
+
+$("new-reel").addEventListener("click", () => {
+  $("reel-dialog").showModal();
+  $("story").focus();
+});
+$("close-dialog").addEventListener("click", () => $("reel-dialog").close());
+$("cancel-dialog").addEventListener("click", () => $("reel-dialog").close());
+
+$("reel-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const story = $("story").value.trim();
+  if (!story) return;
+  const button = $("start-reel");
+  button.disabled = true;
+  button.textContent = "Starting…";
+  try {
+    const payload = await api("/api/factory", {
+      method: "POST",
+      body: JSON.stringify({
+        story,
+        duration: Number($("duration").value) || null,
+        profile: $("profile").value,
+        platform: $("platform").value,
+        voice: $("voice").checked,
+        remote: $("remote").checked,
+        burn_captions: $("burn").checked,
+        generate_images: $("generate-images").checked,
+      }),
+    });
+    $("reel-dialog").close();
+    $("story").value = "";
+    selected = payload.task_id;
+    toast(`Task ${payload.task_id} started.`);
+    await refresh();
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Start factory";
+  }
+});
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

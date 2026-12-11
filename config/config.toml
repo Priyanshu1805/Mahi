@@ -1,0 +1,124 @@
+# MAHI AI configuration — zero-budget, local-first defaults.
+# All values are optional; the shipped defaults work on the target machine.
+
+[app]
+low_memory = true
+
+[paths]
+input = "input"
+output = "output"
+data = "data"
+logs = "logs"
+database = "data/mahi.db"
+
+[llm]
+# Ollama must already be running locally: https://ollama.com/download/windows
+base_url = "http://127.0.0.1:11434"
+model = "qwen2.5:3b"
+timeout_seconds = 120
+retries = 1
+context_length = 4096
+max_concurrent_requests = 1
+keep_alive = "5m"
+
+[video]
+# vertical_720 is the fast default for an 8 GB machine; vertical_1080 is optional.
+profile = "vertical_720"
+ffmpeg = ""
+ffprobe = ""
+render_timeout_seconds = 1800
+crf = 23
+preset = "veryfast"
+# "auto" uses h264_nvenc when this FFmpeg reports it, else libx264.
+codec = "auto"
+
+[assets]
+# Free stock providers. Leave a key empty to disable that provider.
+# Keys can also come from PEXELS_API_KEY, PIXABAY_API_KEY, UNSPLASH_API_KEY.
+providers = ["pexels", "pixabay", "unsplash"]
+library_dir = "assets/library"
+cache_dir = "cache/assets"
+max_download_mb = 25
+per_page = 5
+downloads_per_task = 8
+pexels_api_key = ""
+pixabay_api_key = ""
+unsplash_api_key = ""
+
+[voice]
+tts_enabled = true
+# One Piper model per language. Use absolute paths or paths relative to this project.
+piper_bin = ""
+piper_model = ""
+wake_words = ["hey mahi", "mahi", "friday"]
+stt_backend = "auto"          # auto | vosk | whisper
+language = "auto"             # auto | en | hi
+listen_seconds = 6
+# Recorded microphone audio is deleted after transcription unless this is true.
+keep_audio = false
+vosk_model_en = ""
+vosk_model_hi = ""
+whisper_bin = ""
+whisper_model = ""
+
+[voice.models]
+# en = "models/piper/en_US-lessac-medium.onnx"
+# hi = "models/piper/hi_IN-pratham-medium.onnx"
+
+[images]
+# Optional. On a 6 GB RTX 3050, stop Ollama before a FLUX/SDXL batch.
+enabled = false
+backend = "comfyui"           # comfyui | diffusers
+model = "sd_xl_base_1.0.safetensors"
+comfyui_url = "http://127.0.0.1:8188"
+comfyui_workflow = "config/comfyui_workflow.json"
+diffusers_model = "black-forest-labs/FLUX.1-schnell"
+width = 1080
+height = 1920
+steps = 24
+timeout_seconds = 600
+device = "cuda"
+dtype = "float16"
+
+[automation]
+# Empty lists fall back to the conservative built-in allow-lists.
+allowed_apps = ["notepad", "calc", "explorer", "cmd", "powershell", "code", "chrome", "msedge"]
+allowed_commands = ["python", "py", "ffmpeg", "ffprobe", "notepad", "calc", "explorer", "cmd", "powershell", "code"]
+timeout_seconds = 120
+browser_headless = true
+
+[publishing]
+# Optional webhook for n8n/Make/your own bot. Disabled by default.
+enabled = false
+webhook_url = ""
+token = ""
+timeout_seconds = 300
+
+[system]
+gpu_profile = "rtx3050"
+
+[factory]
+duration_seconds = 30
+# MAHI 3.0 supports up to 20 short scenes. Lower this on a very slow CPU.
+max_scenes = 20
+
+[safety]
+require_publish_approval = true
+# Extra folders MAHI may read/write. Keep this empty unless you need it.
+extra_allowed_paths = []
+
+[update]
+# Git-based updates from the GitHub repository that owns this checkout.
+# Official repo: https://github.com/Priyanshu1805/Mahi
+# First-time install: git clone https://github.com/Priyanshu1805/Mahi.git Mahi
+# Then: mahi check-update / mahi update
+enabled = true
+remote = "origin"
+branch = "main"
+# Backups contain source, config, and .env; never models or renders.
+backup_dir = "data/backups"
+backup_keep = 5
+# pip install --upgrade -e . plus requirements.txt after a successful pull.
+upgrade_dependencies = true
+# Refuse to update over uncommitted changes unless --force is used.
+require_clean_tree = true

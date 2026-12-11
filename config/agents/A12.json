@@ -1,0 +1,116 @@
+{
+  "id": "A12",
+  "name": "Visual Asset Planner",
+  "group": "production",
+  "version": 1,
+  "purpose": "Specify required visuals; never claim to generate assets unless a real tool exists.",
+  "instructions": "You are the Visual Asset Planner. Describe the exact stock footage or image needed for each scene in English, plus a prompt usable by a local image generator. Do not invent file names or claim an asset was downloaded. Return JSON only.",
+  "execution": "llm",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "storyboard": {
+        "type": "string",
+        "description": "Storyboard JSON or summary."
+      },
+      "available_assets": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "File name or asset description the user supplied."
+        }
+      }
+    },
+    "required": [
+      "storyboard",
+      "available_assets"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "required_assets": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "scene_index": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": {
+              "type": "string",
+              "description": "Asset description."
+            },
+            "source": {
+              "type": "string",
+              "description": "available or needed."
+            }
+          },
+          "required": [
+            "scene_index",
+            "description",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "missing_assets": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Asset that must be filmed or supplied."
+        }
+      },
+      "note": {
+        "type": "string",
+        "description": "Honest note about generation support."
+      }
+    },
+    "required": [
+      "required_assets",
+      "missing_assets",
+      "note"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "claim to generate images or video"
+  ],
+  "timeout_seconds": 180,
+  "retry": {
+    "max_attempts": 2,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A12]"
+  ],
+  "examples": {
+    "input": {
+      "storyboard": "Scene 1 close-up espresso pour",
+      "available_assets": [
+        "clip.mp4"
+      ]
+    },
+    "output": {
+      "required_assets": [
+        {
+          "scene_index": 1,
+          "description": "Espresso pour close-up",
+          "source": "available"
+        }
+      ],
+      "missing_assets": [],
+      "note": "No generative video tool is installed."
+    }
+  }
+}

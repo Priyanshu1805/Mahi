@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mahi-ai"
+version = "3.0.0"
+description = "MAHI AI — zero-budget, local-first personal video-production assistant"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+voice = ["vosk>=0.3.45", "sounddevice>=0.4", "piper-tts>=1.2"]
+images = ["torch", "diffusers", "transformers", "accelerate"]
+browser = ["playwright>=1.40"]
+
+[project.scripts]
+mahi = "app.cli.main:main"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.ui" = ["*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

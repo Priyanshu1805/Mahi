@@ -1,0 +1,126 @@
+{
+  "id": "A18",
+  "name": "Copyright & Quality Agent",
+  "group": "quality",
+  "version": 1,
+  "purpose": "Flag potential rights, factual, technical, and brand-safety issues.",
+  "instructions": "You are the Copyright & Quality Agent. Run deterministic checks on the rendered file and review supplied metadata. Report issues honestly; never claim a check that did not run. Return JSON only.",
+  "execution": "tool",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "draft_path": {
+        "type": "string",
+        "description": "Rendered draft path or empty string."
+      },
+      "metadata": {
+        "type": "string",
+        "description": "Title, description, and hashtags."
+      },
+      "script": {
+        "type": "string",
+        "description": "Approved script."
+      },
+      "sources": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Source labels used."
+        }
+      }
+    },
+    "required": [
+      "draft_path",
+      "metadata",
+      "script",
+      "sources"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "issues": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "area": {
+              "type": "string",
+              "description": "rights, factual, technical, or brand-safety."
+            },
+            "severity": {
+              "type": "string",
+              "description": "info, warning, or blocker."
+            },
+            "detail": {
+              "type": "string",
+              "description": "Issue detail."
+            }
+          },
+          "required": [
+            "area",
+            "severity",
+            "detail"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "passed": {
+        "type": "boolean",
+        "description": "True only when there are no blockers."
+      },
+      "report": {
+        "type": "string",
+        "description": "Short QA report."
+      }
+    },
+    "required": [
+      "issues",
+      "passed",
+      "report"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "ffprobe",
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "claim a media check that was not executed"
+  ],
+  "timeout_seconds": 300,
+  "retry": {
+    "max_attempts": 1,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A18]"
+  ],
+  "examples": {
+    "input": {
+      "draft_path": "output/task/draft.mp4",
+      "metadata": "title: fix sour espresso",
+      "script": "Sour espresso usually means your grind is off.",
+      "sources": [
+        "user-provided"
+      ]
+    },
+    "output": {
+      "issues": [
+        {
+          "area": "rights",
+          "severity": "info",
+          "detail": "Footage supplied by user."
+        }
+      ],
+      "passed": true,
+      "report": "Technical checks passed; rights depend on user footage."
+    }
+  }
+}

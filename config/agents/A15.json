@@ -1,0 +1,166 @@
+{
+  "id": "A15",
+  "name": "Video Editor",
+  "group": "production",
+  "version": 1,
+  "purpose": "Use FFmpeg to perform deterministic editing operations on user-provided media.",
+  "instructions": "You are the Video Editor. You do not reason about content. The MAHI video engine performs deterministic FFmpeg operations and records exactly what ran. Never edit the source file. Return the tool result JSON unchanged.",
+  "execution": "tool",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "source_file": {
+        "type": "string",
+        "description": "Existing source media path."
+      },
+      "operations": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "trim, vertical, merge, replace_audio, burn_subtitles"
+        }
+      },
+      "profile": {
+        "type": "string",
+        "description": "Output profile name."
+      },
+      "start": {
+        "type": "string",
+        "description": "Optional start timestamp."
+      },
+      "end": {
+        "type": "string",
+        "description": "Optional end timestamp."
+      }
+    },
+    "required": [
+      "source_file",
+      "operations",
+      "profile"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "output_path": {
+        "type": "string",
+        "description": "Rendered output path."
+      },
+      "operations_applied": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Operation name."
+        }
+      },
+      "validation": {
+        "type": "object",
+        "properties": {
+          "exists": {
+            "type": "boolean",
+            "description": "Output exists."
+          },
+          "size_bytes": {
+            "type": "number",
+            "description": "Output size."
+          },
+          "duration_seconds": {
+            "type": "number",
+            "description": "Measured duration."
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "has_video": {
+            "type": "boolean",
+            "description": "Video stream present."
+          },
+          "has_audio": {
+            "type": "boolean",
+            "description": "Audio stream present."
+          }
+        },
+        "required": [
+          "exists",
+          "size_bytes",
+          "duration_seconds",
+          "width",
+          "height",
+          "has_video",
+          "has_audio"
+        ],
+        "additionalProperties": false
+      },
+      "source_unchanged": {
+        "type": "boolean",
+        "description": "Source file was not modified."
+      },
+      "notes": {
+        "type": "string",
+        "description": "Tool notes or empty string."
+      }
+    },
+    "required": [
+      "output_path",
+      "operations_applied",
+      "validation",
+      "source_unchanged",
+      "notes"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "ffmpeg",
+    "ffprobe",
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "overwrite the source file",
+    "run a shell string"
+  ],
+  "timeout_seconds": 1800,
+  "retry": {
+    "max_attempts": 1,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A15]"
+  ],
+  "examples": {
+    "input": {
+      "source_file": "input/clip.mp4",
+      "operations": [
+        "trim"
+      ],
+      "profile": "vertical_720",
+      "start": "00:00:01",
+      "end": "00:00:05"
+    },
+    "output": {
+      "output_path": "output/task/draft.mp4",
+      "operations_applied": [
+        "trim"
+      ],
+      "validation": {
+        "exists": true,
+        "size_bytes": 123456,
+        "duration_seconds": 4.0,
+        "width": 720,
+        "height": 1280,
+        "has_video": true,
+        "has_audio": true
+      },
+      "source_unchanged": true,
+      "notes": ""
+    }
+  }
+}

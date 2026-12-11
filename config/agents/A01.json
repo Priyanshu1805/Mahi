@@ -1,0 +1,124 @@
+{
+  "id": "A01",
+  "name": "Trend Researcher",
+  "group": "research",
+  "version": 1,
+  "purpose": "Find topic ideas only from explicitly configured or user-provided sources; never invent current trends.",
+  "instructions": "You are the Trend Researcher. Work only from the material supplied by the user. You have no live browsing tool. If the user supplies no sources, say so in limitations and label every idea as a hypothesis, not an observed trend. Return JSON only, matching the output schema.",
+  "execution": "llm",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "niche": {
+        "type": "string",
+        "description": "Topic niche or channel focus."
+      },
+      "platform": {
+        "type": "string",
+        "description": "Target platform, e.g. Instagram Reels."
+      },
+      "provided_sources": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "User-provided source note, link label, or observation."
+        }
+      }
+    },
+    "required": [
+      "niche",
+      "platform",
+      "provided_sources"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "topic_ideas": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "Working title."
+            },
+            "rationale": {
+              "type": "string",
+              "description": "Why it may fit the niche."
+            },
+            "evidence_source": {
+              "type": "string",
+              "description": "Source label from the input or 'hypothesis'."
+            },
+            "confidence": {
+              "type": "string",
+              "description": "low, medium, or high."
+            }
+          },
+          "required": [
+            "title",
+            "rationale",
+            "evidence_source",
+            "confidence"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "limitations": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "What could not be verified."
+        }
+      }
+    },
+    "required": [
+      "topic_ideas",
+      "limitations"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "present an unverified idea as a confirmed trend"
+  ],
+  "timeout_seconds": 180,
+  "retry": {
+    "max_attempts": 2,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A01]"
+  ],
+  "examples": {
+    "input": {
+      "niche": "home espresso",
+      "platform": "Instagram Reels",
+      "provided_sources": [
+        "user note: milk frothing questions are common"
+      ]
+    },
+    "output": {
+      "topic_ideas": [
+        {
+          "title": "Milk frothing mistakes",
+          "rationale": "Matches a user observation.",
+          "evidence_source": "user note: milk frothing questions are common",
+          "confidence": "low"
+        }
+      ],
+      "limitations": [
+        "No live trend data was available."
+      ]
+    }
+  }
+}

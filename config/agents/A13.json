@@ -1,0 +1,113 @@
+{
+  "id": "A13",
+  "name": "Video Production Agent",
+  "group": "production",
+  "version": 1,
+  "purpose": "Prepare media assembly instructions and select user-provided footage.",
+  "instructions": "You are the Video Production Agent. Map scenes onto the footage files the user supplied. Use only real file names from the input. Return JSON only.",
+  "execution": "llm",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "storyboard": {
+        "type": "string",
+        "description": "Storyboard summary or JSON."
+      },
+      "footage_files": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "Existing footage file path."
+        }
+      }
+    },
+    "required": [
+      "storyboard",
+      "footage_files"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "assembly_plan": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "scene_index": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "source_file": {
+              "type": "string",
+              "description": "Footage file from the input list."
+            },
+            "start": {
+              "type": "string",
+              "description": "Start timestamp or 00:00:00."
+            },
+            "end": {
+              "type": "string",
+              "description": "End timestamp or 'end'."
+            }
+          },
+          "required": [
+            "scene_index",
+            "source_file",
+            "start",
+            "end"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "notes": {
+        "type": "string",
+        "description": "Honest note about assembly limits."
+      }
+    },
+    "required": [
+      "assembly_plan",
+      "notes"
+    ],
+    "additionalProperties": false
+  },
+  "allowed_tools": [
+    "local_files"
+  ],
+  "forbidden_actions": [
+    "invent sources, statistics, links, or quotes",
+    "claim to have browsed the internet unless a browsing tool actually ran",
+    "promise guaranteed views, reach, or virality",
+    "publish, message, or upload anything without explicit human approval",
+    "execute shell commands or install software",
+    "reference footage that was not supplied"
+  ],
+  "timeout_seconds": 180,
+  "retry": {
+    "max_attempts": 2,
+    "backoff_seconds": 1.0
+  },
+  "tests": [
+    "tests/test_agents.py::test_sample_io_valid[A13]"
+  ],
+  "examples": {
+    "input": {
+      "storyboard": "One scene",
+      "footage_files": [
+        "input/clip.mp4"
+      ]
+    },
+    "output": {
+      "assembly_plan": [
+        {
+          "scene_index": 1,
+          "source_file": "input/clip.mp4",
+          "start": "00:00:00",
+          "end": "end"
+        }
+      ],
+      "notes": "Only supplied footage is used."
+    }
+  }
+}
