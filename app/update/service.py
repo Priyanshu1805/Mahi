@@ -376,7 +376,13 @@ class UpdateService:
             ahead = self._count(remote_ref, "HEAD")
             dirty = self._is_dirty()
         except UpdateError as exc:
-            return replace(base, error=exc.message, hint=exc.hint or "")
+            hint = exc.hint or ""
+            if "couldn't find remote ref" in exc.message.lower():
+                hint = (
+                    f"The remote has no '{self.settings.update_branch}' branch yet. "
+                    f"Push it once with: git push -u {self.settings.update_remote} {self.settings.update_branch}"
+                )
+            return replace(base, error=exc.message, hint=hint)
         update_available = behind > 0
         can_update = (
             update_available
