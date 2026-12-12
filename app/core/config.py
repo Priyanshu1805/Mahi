@@ -84,7 +84,7 @@ class Settings:
     listen_seconds: float = 6.0
     voice_keep_audio: bool = False
     voice_runtime_enabled: bool = True
-    voice_runtime_startup: bool = False
+    voice_runtime_startup: bool = True
 
     image_enabled: bool = False
     image_backend: str = "comfyui"
@@ -366,7 +366,7 @@ class Settings:
             listen_seconds=float(voice_cfg.get("listen_seconds", 6)),
             voice_keep_audio=keep_audio,
             voice_runtime_enabled=bool(voice_cfg.get("runtime_enabled", True)),
-            voice_runtime_startup=bool(voice_cfg.get("runtime_startup", False)),
+            voice_runtime_startup=bool(voice_cfg.get("runtime_startup", True)),
             image_enabled=bool(images_cfg.get("enabled", False)),
             image_backend=str(
                 os.environ.get("MAHI_IMAGE_BACKEND") or images_cfg.get("backend", "comfyui")

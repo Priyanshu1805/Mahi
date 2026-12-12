@@ -176,7 +176,9 @@ class SetupService:
                 "piper",
                 "Piper TTS",
                 "ok" if tts.available else "warn",
-                ("voices: " + ", ".join(tts.languages())) if tts.available else "Piper binary or voice model is missing",
+                f"backend: {tts.backend}; voices: {', '.join(tts.languages())}"
+                if tts.available
+                else "Piper Python module/executable or voice model is missing",
                 "" if tts.available else "Run: mahi voice setup --yes",
             )
         )

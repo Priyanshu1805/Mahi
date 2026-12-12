@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import sys
+import types
 import wave
 from pathlib import Path
 
 import pytest
 
 from app.core.errors import TtsError
-from app.voice.tts import PiperTTS
+from app.voice.tts import PiperTTS, _BackendFailure, _blocked_exception
 
 FAKE_PIPER = '''#!{python}
 import sys, wave
@@ -27,6 +28,11 @@ with wave.open(output, "wb") as handle:
     handle.setframerate(16000)
     handle.writeframes(b"\\x00\\x00" * 16000)
 '''
+
+
+@pytest.fixture(autouse=True)
+def isolated_piper_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.voice.tts._module_name", lambda: None)
 
 
 @pytest.fixture()
@@ -112,6 +118,8 @@ def test_multi_voice_selects_english(multi_piper, tmp_path: Path) -> None:
     tts = MultiVoiceTTS(binary, voices)
     output = tts.synthesize("English voice", tmp_path / "en.wav")
     assert str(voices["en"]).encode() in output.read_bytes()
+    assert tts.backend == binary.name
+    assert tts.status()["backend"] == binary.name
 
 
 def test_multi_voice_missing_language_is_reported(multi_piper, tmp_path: Path) -> None:
@@ -123,22 +131,73 @@ def test_multi_voice_missing_language_is_reported(multi_piper, tmp_path: Path) -
         tts.synthesize("मुझे हिंदी चाहिए", tmp_path / "hi.wav")
 
 
+def test_piper_prefers_python_module_over_existing_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    model = tmp_path / "voice.onnx"
+    model.write_bytes(b"model")
+    binary = tmp_path / "piper.exe"
+    binary.write_bytes(b"fake")
+    monkeypatch.setattr("app.voice.tts._module_name", lambda: "piper_tts")
+
+    tts = PiperTTS(binary, model)
+
+    assert tts.available is True
+    assert tts.mode == "python-module"
+    assert tts.backend == "piper_tts"
+    assert tts.binary_blocked is False
+
+
 def test_piper_uses_python_module_when_binary_is_missing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     model = tmp_path / "voice.onnx"
     model.write_bytes(b"model")
     monkeypatch.setattr("shutil.which", lambda _name: None)
-    monkeypatch.setattr(
-        "app.voice.tts.importlib.util.find_spec",
-        lambda name: object() if name == "piper" else None,
-    )
+    monkeypatch.setattr("app.voice.tts._module_name", lambda: "piper")
+
     tts = PiperTTS(None, model)
+
     assert tts.available is True
     assert tts.mode == "python-module"
+    assert tts.backend == "piper"
 
 
-def test_piper_module_command_uses_current_interpreter(
+def test_piper_library_api_writes_wav(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    model = tmp_path / "voice.onnx"
+    model.write_bytes(b"model")
+    output = tmp_path / "library.wav"
+
+    class FakeVoice:
+        @staticmethod
+        def load(_model: str) -> FakeVoice:
+            return FakeVoice()
+
+        def synthesize_wav(self, text: str, wav_file: wave.Wave_write) -> None:
+            assert text == "hello"
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(16000)
+            wav_file.writeframes(b"\x00\x00" * 100)
+
+    module = types.ModuleType("fake_piper")
+    module.PiperVoice = FakeVoice  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fake_piper", module)
+    monkeypatch.setattr("app.voice.tts._module_name", lambda: "fake_piper")
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+
+    tts = PiperTTS(None, model)
+    tts.synthesize("hello", output)
+
+    assert tts.backend == "fake_piper"
+    assert output.is_file()
+    with wave.open(str(output), "rb") as handle:
+        assert handle.getnframes() == 100
+
+
+def test_piper_module_command_falls_back_when_library_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     model = tmp_path / "voice.onnx"
@@ -151,12 +210,44 @@ def test_piper_module_command_uses_current_interpreter(
         output.write_bytes(b"x" * 100)
         return type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
+    def fail_library(_self, _text, _output):
+        raise _BackendFailure("library unavailable")
+
+    monkeypatch.setattr("app.voice.tts._module_name", lambda: "piper")
     monkeypatch.setattr("shutil.which", lambda _name: None)
-    monkeypatch.setattr(
-        "app.voice.tts.importlib.util.find_spec",
-        lambda name: object() if name == "piper" else None,
-    )
+    monkeypatch.setattr(PiperTTS, "_synthesize_library", fail_library)
     monkeypatch.setattr("app.voice.tts.subprocess.run", fake_run)
+
     tts = PiperTTS(None, model)
     tts.synthesize("hello", output)
+
     assert captured[0][:3] == [sys.executable, "-m", "piper"]
+    assert tts.backend == "python -m piper"
+
+
+def test_blocked_piper_exe_is_detected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    model = tmp_path / "voice.onnx"
+    model.write_bytes(b"model")
+    binary = tmp_path / "piper.exe"
+    binary.write_bytes(b"fake")
+
+    def blocked_run(_argv, **_kwargs):
+        raise OSError(4551, "An Application Control policy has blocked this file")
+
+    monkeypatch.setattr("app.voice.tts.subprocess.run", blocked_run)
+
+    tts = PiperTTS(binary, model)
+    with pytest.raises(TtsError) as excinfo:
+        tts.synthesize("hello", tmp_path / "out.wav")
+
+    assert "Application Control" in (excinfo.value.hint or "")
+    assert tts.binary_blocked is True
+    assert tts.status()["binary_blocked"] is True
+    assert (
+        _blocked_exception(
+            OSError(4551, "An Application Control policy has blocked this file")
+        )
+        is True
+    )

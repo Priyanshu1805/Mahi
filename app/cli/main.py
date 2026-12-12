@@ -31,6 +31,7 @@ from app.voice.conversation import VoiceConversation
 from app.voice.runtime import (
     VoiceCommandRouter,
     VoiceRuntime,
+    ensure_windows_startup,
     install_windows_startup,
     remove_windows_startup,
     windows_startup_installed,
@@ -1244,7 +1245,11 @@ def _handle_voice(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
             print(f"listener   : available={payload['listener'].get('available')}")
             audio = payload["listener"].get("audio", {})
             print(f"microphone : {audio.get('detail') or audio.get('backend') or 'not available'}")
-            print(f"tts        : {payload['tts'].get('languages') or 'not configured'}")
+            tts = payload["tts"]
+            print(
+                f"tts        : {tts.get('backend') or tts.get('mode') or 'not configured'}"
+                f" ({', '.join(tts.get('languages') or []) or 'no voices'})"
+            )
             print("=" * 60)
             print("Voice is optional. Text commands work without a microphone.")
             if audio.get("hint"):
@@ -1257,13 +1262,19 @@ def _handle_voice(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
         out = orchestrator.guard.resolve(
             args.out or orchestrator.settings.output_dir / "voiceover.wav"
         )
-        path = MultiVoiceTTS.from_settings(orchestrator.settings).synthesize(
-            text, out, language=args.language
-        )
+        tts = MultiVoiceTTS.from_settings(orchestrator.settings)
+        path = tts.synthesize(text, out, language=args.language)
         if args.json:
-            _print_json({"path": str(path), "language": args.language})
+            _print_json(
+                {
+                    "path": str(path),
+                    "language": args.language,
+                    "tts_backend": tts.backend,
+                }
+            )
         else:
             print(f"Voiceover: {path}")
+            print(f"TTS backend: {tts.backend}")
         return 0
     if command == "transcribe":
         audio = orchestrator.guard.resolve_input(args.audio)
@@ -1401,6 +1412,8 @@ def _handle_voice(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
                 print("MAHI voice runtime")
                 print("=" * 60)
                 print(f"running          : {payload['running']}")
+                print(f"state            : {payload.get('state', 'stopped')}")
+                print(f"pid              : {payload.get('pid') or '-'}")
                 print(f"wake words       : {', '.join(payload['wake_words'])}")
                 print(f"listener ready   : {payload['listener'].get('available')}")
                 print(f"startup installed: {payload['startup_installed']}")
@@ -1713,6 +1726,21 @@ def _orchestrator(quiet_progress: bool = False) -> Orchestrator:
     return Orchestrator(settings, progress=progress)
 
 
+def _ensure_voice_startup(orchestrator: Orchestrator, args: argparse.Namespace) -> None:
+    if not (
+        orchestrator.settings.voice_runtime_enabled
+        and orchestrator.settings.voice_runtime_startup
+    ):
+        return
+    if (
+        getattr(args, "command", None) == "voice"
+        and getattr(args, "voice_command", None) == "runtime"
+        and getattr(args, "remove_startup", False)
+    ):
+        return
+    ensure_windows_startup()
+
+
 # ----------------------------------------------------------------------- main
 def main(argv: Sequence[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
@@ -1743,6 +1771,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         orchestrator = _orchestrator(quiet_progress=getattr(args, "json", False))
+        _ensure_voice_startup(orchestrator, args)
 
         if args.command == "doctor":
             report = orchestrator.doctor()

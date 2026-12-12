@@ -24,7 +24,7 @@ from typing import Any
 
 from app.core.errors import DependencyError, VideoError
 from app.security.paths import PathGuard
-from app.video.ffmpeg import ToolPaths, discover_tools, escape_filter_path
+from app.video.ffmpeg import ToolPaths, discover_tools
 from app.video.probe import MediaInfo, probe
 
 _SCENE_SCORE_HARD = 0.22
@@ -49,12 +49,10 @@ def _label(value: float, low: float, high: float, names: tuple[str, str, str]) -
     return names[2]
 
 
-def _metadata_events(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        return []
+def _metadata_events(text: str) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     current: dict[str, Any] = {}
-    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if line.startswith("frame:"):
             if current:
@@ -368,74 +366,67 @@ class ReferenceAnalyzer:
     def _scene_events(
         self, path: Path, *, threshold: float, crop_bottom: bool = False
     ) -> list[dict[str, Any]]:
-        with tempfile.TemporaryDirectory(prefix="mahi-ref-") as temp:
-            metadata = Path(temp) / "events.txt"
-            filters = []
-            if crop_bottom:
-                filters.append("crop=iw:ih*0.28:0:ih*0.72")
-            filters.append(f"select='gt(scene,{threshold})'")
-            filters.append(f"metadata=print:file={escape_filter_path(metadata)}")
-            self._run(
-                [
-                    "-i",
-                    str(path),
-                    "-vf",
-                    ",".join(filters),
-                    "-an",
-                    "-f",
-                    "null",
-                    "-",
-                ],
-                label="scene detection",
-            )
-            return _metadata_events(metadata)
+        filters = []
+        if crop_bottom:
+            filters.append("crop=iw:ih*0.28:0:ih*0.72")
+        filters.append(f"select='gt(scene,{threshold})'")
+        # Write to stdout instead of a temp file. Escaped Windows drive paths
+        # break the metadata filter's file option on some FFmpeg builds.
+        filters.append("metadata=print:file=-")
+        completed = self._run(
+            [
+                "-i",
+                str(path),
+                "-vf",
+                ",".join(filters),
+                "-an",
+                "-f",
+                "null",
+                "-",
+            ],
+            label="scene detection",
+        )
+        return _metadata_events(completed.stdout)
 
     def _edge_density(self, path: Path) -> float:
-        with tempfile.TemporaryDirectory(prefix="mahi-ref-") as temp:
-            metadata = Path(temp) / "edges.txt"
-            self._run(
-                [
-                    "-i",
-                    str(path),
-                    "-vf",
-                    (
-                        "fps=2,scale=320:-1,edgedetect=low=0.08:high=0.30,"
-                        f"signalstats,metadata=print:file={escape_filter_path(metadata)}"
-                    ),
-                    "-an",
-                    "-f",
-                    "null",
-                    "-",
-                ],
-                label="visual density",
-            )
-            values = [
-                float(event["lavfi.signalstats.YAVG"])
-                for event in _metadata_events(metadata)
-                if "lavfi.signalstats.YAVG" in event
-            ]
+        completed = self._run(
+            [
+                "-i",
+                str(path),
+                "-vf",
+                (
+                    "fps=2,scale=320:-1,edgedetect=low=0.08:high=0.30,"
+                    "signalstats,metadata=print:file=-"
+                ),
+                "-an",
+                "-f",
+                "null",
+                "-",
+            ],
+            label="visual density",
+        )
+        values = [
+            float(event["lavfi.signalstats.YAVG"])
+            for event in _metadata_events(completed.stdout)
+            if "lavfi.signalstats.YAVG" in event
+        ]
         return _clamp(statistics.fmean(values) / 255.0, 0.0, 1.0) if values else 0.0
 
     def _color_stats(self, path: Path) -> dict[str, float]:
-        with tempfile.TemporaryDirectory(prefix="mahi-ref-") as temp:
-            metadata = Path(temp) / "color.txt"
-            self._run(
-                [
-                    "-i",
-                    str(path),
-                    "-vf",
-                    (
-                        "fps=1,scale=160:-1,signalstats,"
-                        f"metadata=print:file={escape_filter_path(metadata)}"
-                    ),
-                    "-an",
-                    "-f",
-                    "null",
-                    "-",
-                ],
-                label="color stats",
-            )
-            events = _metadata_events(metadata)
+        completed = self._run(
+            [
+                "-i",
+                str(path),
+                "-vf",
+                "fps=1,scale=160:-1,signalstats,metadata=print:file=-",
+                "-an",
+                "-f",
+                "null",
+                "-",
+            ],
+            label="color stats",
+        )
+        events = _metadata_events(completed.stdout)
         brightness = [
             float(event["lavfi.signalstats.YAVG"])
             for event in events
@@ -465,9 +456,9 @@ class ReferenceAnalyzer:
                     "-hide_banner",
                     "-nostdin",
                     "-i",
-                    str(path),
+                    str(path.resolve()),
                     "-vf",
-                    f"vidstabdetect=shakiness=5:accuracy=15:result={escape_filter_path(transforms)}",
+                    "vidstabdetect=shakiness=5:accuracy=15:result=transforms.trf",
                     "-an",
                     "-f",
                     "null",
@@ -478,6 +469,7 @@ class ReferenceAnalyzer:
                 timeout=self.timeout_s,
                 shell=False,
                 check=False,
+                cwd=temp,
             )
             if completed.returncode != 0 or not transforms.is_file():
                 return {

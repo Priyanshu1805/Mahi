@@ -209,15 +209,41 @@ class VoiceRuntime:
         return bool(self._thread and self._thread.is_alive())
 
     def status(self) -> dict[str, Any]:
+        state = self._read_state()
+        process_running = self.running
+        state_pid = state.get("pid")
+        persisted_running = bool(
+            not process_running
+            and state.get("state") == "running"
+            and isinstance(state_pid, int)
+            and _pid_running(state_pid)
+        )
+        running = process_running or persisted_running
+        pid = os.getpid() if process_running else (state_pid if persisted_running else None)
+        started_at = self._started_at if process_running else state.get("started_at")
+        last_result = (
+            self._last_result.as_dict()
+            if self._last_result
+            else state.get("last_result")
+        )
         return {
-            "running": self.running,
-            "pid": os.getpid() if self.running else None,
-            "started_at": self._started_at,
+            "running": running,
+            "state": "running" if running else "stopped",
+            "pid": pid,
+            "started_at": started_at,
             "wake_words": list(self.orchestrator.settings.wake_words),
             "listener": self.orchestrator.listener.status(),
             "startup_installed": windows_startup_installed(),
-            "last_result": self._last_result.as_dict() if self._last_result else None,
+            "runtime_enabled": self.orchestrator.settings.voice_runtime_enabled,
+            "last_result": last_result,
         }
+
+    def _read_state(self) -> dict[str, Any]:
+        try:
+            payload = json.loads(self._state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
 
     def start_background(self) -> dict[str, Any]:
         if self.running:
@@ -280,6 +306,44 @@ class VoiceRuntime:
         self._state_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
+def _pid_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+            kernel32.GetExitCodeProcess.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            handle = kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong()
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return False
+                return exit_code.value == 259  # STILL_ACTIVE
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def _startup_command() -> str:
     executable = Path(sys.executable)
     if os.name == "nt":
@@ -289,9 +353,9 @@ def _startup_command() -> str:
     return f'"{executable}" -m app voice runtime --daemon'
 
 
-def windows_startup_installed() -> bool:
+def windows_startup_command() -> str | None:
     if os.name != "nt":
-        return False
+        return None
     try:
         import winreg
 
@@ -300,9 +364,25 @@ def windows_startup_installed() -> bool:
             r"Software\Microsoft\Windows\CurrentVersion\Run",
         ) as key:
             value, _kind = winreg.QueryValueEx(key, "MAHI Voice Runtime")
-            return bool(value)
+            return str(value) if value else None
     except OSError:
-        return False
+        return None
+
+
+def windows_startup_installed() -> bool:
+    return bool(windows_startup_command())
+
+
+def ensure_windows_startup() -> str | None:
+    """Install or refresh the login entry when automatic startup is enabled."""
+    if os.name != "nt":
+        return None
+    if windows_startup_command() == _startup_command():
+        return None
+    try:
+        return install_windows_startup()
+    except OSError:
+        return None
 
 
 def install_windows_startup() -> str:

@@ -311,7 +311,7 @@ class Orchestrator:
             Check(
                 "tts",
                 "ok" if tts.available else "warn",
-                "Piper ready (" + ", ".join(tts.languages()) + ")"
+                f"Piper ready via {tts.backend} ({', '.join(tts.languages())})"
                 if tts.available
                 else "Piper not configured; reels are silent",
                 ""

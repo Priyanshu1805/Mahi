@@ -48,6 +48,7 @@ unsplash_api_key = ""
 [voice]
 tts_enabled = true
 # One Piper model per language. Use absolute paths or paths relative to this project.
+# piper_bin is only a fallback; the piper_tts Python package is preferred.
 piper_bin = ""
 piper_model = ""
 wake_words = ["hey mahi", "mahi", "friday"]
@@ -60,10 +61,10 @@ vosk_model_en = ""
 vosk_model_hi = ""
 whisper_bin = ""
 whisper_model = ""
-# Always-on wake-word runtime. Install startup with:
-#   mahi voice runtime --install-startup
+# Always-on wake-word runtime. When runtime_startup is true, the next MAHI
+# command registers the Windows login entry automatically.
 runtime_enabled = true
-runtime_startup = false
+runtime_startup = true
 
 [voice.models]
 # en = "models/piper/en_US-lessac-medium.onnx"

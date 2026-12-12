@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import threading
 import time
@@ -89,6 +90,43 @@ def test_router_dispatches_reel_remember_and_status(tmp_path: Path) -> None:
     opened = router.route("open notepad")
     assert opened.intent == "open_app"
     assert orchestrator.automation.opened == ["notepad"]
+
+
+def test_runtime_status_detects_daemon_from_state_file(tmp_path: Path) -> None:
+    orchestrator = FakeOrchestrator(tmp_path)
+    runtime = VoiceRuntime(orchestrator)
+    (tmp_path / "voice-runtime.json").write_text(
+        json.dumps(
+            {
+                "state": "running",
+                "pid": os.getpid(),
+                "started_at": 123.0,
+                "last_result": {"intent": "status"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    status = runtime.status()
+
+    assert status["running"] is True
+    assert status["state"] == "running"
+    assert status["pid"] == os.getpid()
+    assert status["last_result"] == {"intent": "status"}
+
+
+def test_runtime_status_rejects_stale_state_file(tmp_path: Path) -> None:
+    orchestrator = FakeOrchestrator(tmp_path)
+    runtime = VoiceRuntime(orchestrator)
+    (tmp_path / "voice-runtime.json").write_text(
+        json.dumps({"state": "running", "pid": 0}), encoding="utf-8"
+    )
+
+    status = runtime.status()
+
+    assert status["running"] is False
+    assert status["state"] == "stopped"
+    assert status["pid"] is None
 
 
 def test_runtime_routes_listener_result(tmp_path: Path) -> None:

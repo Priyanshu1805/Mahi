@@ -174,7 +174,7 @@ If there is no clip and the request asks for a reel/video, MAHI routes it to the
 | `mahi browser status` / `screenshot URL --out F` | Optional Playwright browser control |
 | `mahi reference analyze <FILE|URL>` | Analyze a reference reel into `reference_profile.json` |
 | `mahi factory "..." --reference ref.mp4` | Use measured pacing, captions, transitions, and progress-bar style |
-| `mahi voice runtime [--status] [--install-startup]` | Always-on wake-word runtime; register Windows startup |
+| `mahi voice runtime [--status] [--install-startup] [--remove-startup]` | Always-on wake-word runtime; auto-registers Windows startup when `runtime_startup = true` |
 | `mahi publish <ID> --yes` | Send an approved package to the configured webhook |
 | `mahi publish youtube <ID> --authorize` | Local OAuth for YouTube, then upload with `mahi publish youtube <ID> --yes` |
 | `mahi publish instagram <ID> --public-url https://...` | Publish an approved Reel through the Instagram Graph API |
@@ -251,9 +251,12 @@ mahi voice setup --yes
 mahi voice say "Welcome to MAHI" --out output\hello.wav
 ```
 
-MAHI first looks for `piper.exe` on PATH. If the pip package installed only the Python
-module, MAHI runs `python -m piper` automatically; `MAHI_PIPER_BIN` is not required.
-Use `mahi voice status --json` to see `tts.mode` (`binary` or `python-module`).
+MAHI prefers the installed Piper Python package and uses its `PiperVoice` API directly,
+so it does not launch `piper.exe` when the module is available. If the library path
+fails, MAHI tries `python -m piper_tts` (or `python -m piper` for older installs),
+then `piper.exe` as a last resort. A blocked `piper.exe` (Windows Application Control /
+`WinError 4551`) is detected and skipped. Use `mahi voice status --json` to see the
+selected `tts.backend` (`piper_tts`, `python -m piper_tts`, or `piper.exe`).
 
 For Hindi and English, set both models in `config/config.toml`:
 
@@ -290,6 +293,13 @@ MAHI also discovers downloaded model folders automatically: Vosk under
 `models\vosk-model-*`, whisper.cpp `ggml-*.bin` files, and Piper `.onnx` voices under
 `models\piper`. A stale or partial `config.toml` therefore no longer hides models that
 were downloaded successfully.
+
+When `voice.runtime_startup = true` (the default), the next MAHI command registers the
+Windows login entry automatically. The daemon starts at login with `pythonw -m app voice
+runtime --daemon`. `mahi voice runtime --status` detects that daemon from
+`data\voice-runtime.json`, so it reports `running: true` even from a new terminal. Set
+`runtime_startup = false` to disable automatic startup, or remove an existing entry with
+`mahi voice runtime --remove-startup`.
 
 Vosk needs an explicit `--language hi` (or `voice.language = "hi"`) for Hindi because
 Vosk models are single-language; whisper.cpp and faster-whisper can auto-detect. MAHI

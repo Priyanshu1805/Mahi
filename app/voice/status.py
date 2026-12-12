@@ -141,6 +141,7 @@ def check_voice_stack(root: Path) -> dict[str, object]:
     model = whisper_model(root)
     piper = piper_binary(root)
     piper_voice = piper_model(root)
+    piper_module = _module_present("piper_tts") or _module_present("piper")
     vosk = _module_present("vosk")
     voice_config = _voice_config(root)
     vosk_models = []
@@ -159,7 +160,7 @@ def check_voice_stack(root: Path) -> dict[str, object]:
     vosk_model = bool(vosk_models)
     stt_ready = bool(vosk and vosk_model) or bool(whisper and model)
     microphone = _module_present("sounddevice")
-    piper_ready = bool((piper or _module_present("piper")) and piper_voice)
+    piper_ready = bool((piper_module or piper) and piper_voice)
 
     components = [
         ComponentStatus(
@@ -171,7 +172,7 @@ def check_voice_stack(root: Path) -> dict[str, object]:
         ComponentStatus(
             "Piper (text-to-speech)",
             piper_ready,
-            f"binary={piper or ('python -m piper' if _module_present('piper') else 'not found')}, "
+            f"backend={'piper_tts/python module' if piper_module else (piper or 'not found')}, "
             f"model={piper_voice or 'not found'}",
             "Install Piper and English/Hindi voice models; set MAHI_PIPER_BIN and [voice.models].",
         ),
