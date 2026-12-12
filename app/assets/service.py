@@ -22,6 +22,7 @@ from app.assets.ranker import rank
 from app.core.config import Settings
 from app.core.errors import AssetError
 from app.security.paths import PathGuard
+from app.video.editing import scene_context_query
 
 _EXTENSIONS = {
     "video/mp4": ".mp4",
@@ -193,10 +194,19 @@ class AssetService:
                 "generated text cards only."
             )
 
-        for scene in scenes:
+        scene_list = list(scenes)
+        for position, scene in enumerate(scene_list):
             index = int(scene.get("index", len(chosen_assets) + 1))
             description = str(descriptions.get(index) or scene.get("visual") or "")
-            query = keywords(description)
+            neighbor = " ".join(
+                str(item.get("visual") or "")
+                for item in scene_list[max(0, position - 1) : position + 2]
+                if item is not scene
+            )
+            query = scene_context_query(
+                {**scene, "visual": f"{description} {scene.get('visual') or ''}"},
+                neighbor,
+            )
             target_duration = float(scene.get("duration_seconds") or 0)
             fallback = (
                 str(scene.get("on_screen_text") or "").strip()

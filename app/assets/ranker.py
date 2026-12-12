@@ -11,8 +11,9 @@ def score(
     *,
     target_duration_s: float = 0.0,
     prefer_vertical: bool = True,
+    context: str = "",
 ) -> float:
-    tokens = [token for token in query.lower().split() if token]
+    tokens = [token for token in f"{query} {context}".lower().split() if token]
     haystack = " ".join(
         [
             candidate.asset_id,
@@ -24,6 +25,10 @@ def score(
     overlap = sum(1 for token in tokens if token in haystack)
     value = (overlap / max(1, len(tokens))) * 2.0
 
+    # Prefer a candidate whose own query phrase appears in the scene query.
+    query_phrase = " ".join(candidate.query.lower().split())
+    if query_phrase and query_phrase in query.lower():
+        value += 0.6
     if candidate.provider == "library":
         value += 0.75
     if candidate.kind == "video":
@@ -43,6 +48,7 @@ def rank(
     *,
     target_duration_s: float = 0.0,
     prefer_vertical: bool = True,
+    context: str = "",
 ) -> list[AssetCandidate]:
     return sorted(
         candidates,
@@ -51,6 +57,7 @@ def rank(
             query,
             target_duration_s=target_duration_s,
             prefer_vertical=prefer_vertical,
+            context=context,
         ),
         reverse=True,
     )

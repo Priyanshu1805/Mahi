@@ -32,6 +32,7 @@ from app.llm.ollama import ChatMessage, OllamaClient
 from app.memory.db import Database
 from app.memory.long_term import MemoryStore
 from app.memory.tasks import Task, TaskStatus, TaskStore, utc_now
+from app.publishing.service import PublishingService
 from app.publishing.webhook import WebhookPublisher
 from app.security.paths import PathGuard
 from app.system.hardware import hardware_status, nvenc_available, query_gpu
@@ -113,6 +114,9 @@ class Orchestrator:
             self.llm.num_predict = min(getattr(self.llm, "num_predict", 512), 384)
             self.llm.context_length = min(self.llm.context_length, 4096)
         self.runner = AgentRunner(self.registry, self.llm, self.store)
+        self.publishing = PublishingService(
+            settings, self.store, self.guard, runner=self.runner
+        )
         self.stt = build_stt(settings)
         self.listener = ContinuousListener(
             SoundDeviceSource(),
@@ -778,6 +782,37 @@ class Orchestrator:
             content=json.dumps(published.as_dict(), ensure_ascii=False),
         )
         return {"task_id": task_id, "platform": chosen_platform, **published.as_dict()}
+
+    def publishing_status(self) -> dict[str, Any]:
+        return self.publishing.status()
+
+    def authorize_publishing(
+        self,
+        provider: str,
+        *,
+        open_browser: bool = True,
+        on_url: Any = None,
+    ) -> dict[str, Any]:
+        return self.publishing.authorize(
+            provider, open_browser=open_browser, on_url=on_url
+        )
+
+    def publish_platform(
+        self,
+        task_id: str,
+        provider: str,
+        *,
+        public_url: str = "",
+        privacy: str = "",
+        note: str = "",
+    ) -> dict[str, Any]:
+        return self.publishing.publish(
+            task_id,
+            provider,
+            public_url=public_url,
+            privacy=privacy,
+            note=note,
+        )
 
     def close(self) -> None:
         return None

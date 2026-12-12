@@ -87,6 +87,14 @@
           "type": "string",
           "description": "Hashtag including the leading #."
         }
+      },
+      "ass_path": {
+        "type": "string",
+        "description": "Path to the generated ASS caption file."
+      },
+      "caption_mode": {
+        "type": "string",
+        "description": "Caption style: kinetic or static."
       }
     },
     "required": [

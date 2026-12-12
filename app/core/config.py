@@ -83,6 +83,8 @@ class Settings:
     whisper_model: str = ""
     listen_seconds: float = 6.0
     voice_keep_audio: bool = False
+    voice_runtime_enabled: bool = True
+    voice_runtime_startup: bool = False
 
     image_enabled: bool = False
     image_backend: str = "comfyui"
@@ -126,6 +128,20 @@ class Settings:
     publish_webhook_url: str = ""
     publish_token: str = ""
     publish_timeout_s: int = 300
+    publish_public_base_url: str = ""
+    oauth_token_dir: Path | None = None
+    youtube_client_id: str = ""
+    youtube_client_secret: str = ""
+    youtube_redirect_uri: str = "http://127.0.0.1:8766/oauth2callback"
+    youtube_privacy: str = "private"
+    instagram_app_id: str = ""
+    instagram_app_secret: str = ""
+    instagram_redirect_uri: str = "http://127.0.0.1:8767/oauth2callback"
+
+    reference_dir: Path | None = None
+    reference_timeout_s: int = 600
+    reference_scene_threshold: float = 0.22
+    reference_caption_threshold: float = 0.08
 
     gpu_profile: str = "rtx3050"
     video_codec: str = "libx264"
@@ -144,7 +160,13 @@ class Settings:
     def ensure_dirs(self) -> None:
         for path in (self.input_dir, self.output_dir, self.data_dir, self.logs_dir):
             path.mkdir(parents=True, exist_ok=True)
-        for path in (self.assets_dir, self.asset_library_dir, self.asset_cache_dir):
+        for path in (
+            self.assets_dir,
+            self.asset_library_dir,
+            self.asset_cache_dir,
+            self.reference_dir,
+            self.oauth_token_dir,
+        ):
             if path is not None:
                 path.mkdir(parents=True, exist_ok=True)
 
@@ -211,6 +233,9 @@ class Settings:
         images_cfg = raw.get("images", {})
         automation_cfg = raw.get("automation", {})
         publishing_cfg = raw.get("publishing", {})
+        youtube_cfg = publishing_cfg.get("youtube", {})
+        instagram_cfg = publishing_cfg.get("instagram", {})
+        reference_cfg = raw.get("reference", {})
         system_cfg = raw.get("system", {})
         update_cfg = raw.get("update", {})
 
@@ -340,6 +365,8 @@ class Settings:
             ),
             listen_seconds=float(voice_cfg.get("listen_seconds", 6)),
             voice_keep_audio=keep_audio,
+            voice_runtime_enabled=bool(voice_cfg.get("runtime_enabled", True)),
+            voice_runtime_startup=bool(voice_cfg.get("runtime_startup", False)),
             image_enabled=bool(images_cfg.get("enabled", False)),
             image_backend=str(
                 os.environ.get("MAHI_IMAGE_BACKEND") or images_cfg.get("backend", "comfyui")
@@ -384,6 +411,34 @@ class Settings:
                 os.environ.get("MAHI_PUBLISH_TOKEN") or publishing_cfg.get("token", "")
             ),
             publish_timeout_s=max(10, int(publishing_cfg.get("timeout_seconds", 300))),
+            publish_public_base_url=str(
+                os.environ.get("MAHI_PUBLISH_PUBLIC_BASE_URL")
+                or publishing_cfg.get("public_base_url", "")
+            ).rstrip("/"),
+            oauth_token_dir=resolve_dir(
+                os.environ.get("MAHI_OAUTH_TOKEN_DIR")
+                or str(publishing_cfg.get("oauth_token_dir", "data/oauth")),
+                "data/oauth",
+            ),
+            youtube_client_id=os.environ.get("YOUTUBE_CLIENT_ID")
+            or str(youtube_cfg.get("client_id", "")),
+            youtube_client_secret=os.environ.get("YOUTUBE_CLIENT_SECRET")
+            or str(youtube_cfg.get("client_secret", "")),
+            youtube_redirect_uri=os.environ.get("YOUTUBE_REDIRECT_URI")
+            or str(youtube_cfg.get("redirect_uri", "http://127.0.0.1:8766/oauth2callback")),
+            youtube_privacy=str(youtube_cfg.get("privacy", "private")),
+            instagram_app_id=os.environ.get("INSTAGRAM_APP_ID")
+            or str(instagram_cfg.get("app_id", "")),
+            instagram_app_secret=os.environ.get("INSTAGRAM_APP_SECRET")
+            or str(instagram_cfg.get("app_secret", "")),
+            instagram_redirect_uri=os.environ.get("INSTAGRAM_REDIRECT_URI")
+            or str(instagram_cfg.get("redirect_uri", "http://127.0.0.1:8767/oauth2callback")),
+            reference_dir=resolve_dir(
+                str(reference_cfg.get("dir", "data/reference")), "data/reference"
+            ),
+            reference_timeout_s=max(30, int(reference_cfg.get("timeout_seconds", 600))),
+            reference_scene_threshold=float(reference_cfg.get("scene_threshold", 0.22)),
+            reference_caption_threshold=float(reference_cfg.get("caption_threshold", 0.08)),
             gpu_profile=str(system_cfg.get("gpu_profile", "rtx3050")),
             video_codec=str(
                 os.environ.get("MAHI_VIDEO_CODEC") or video.get("codec", "libx264")

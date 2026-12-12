@@ -26,9 +26,12 @@ from app.core.logging_setup import task_logger
 from app.images.base import ImageGenerator
 from app.integrations.export import ExportPackager
 from app.memory.tasks import StepStatus, Task, TaskStatus, TaskStore
+from app.reference import ReferenceAnalyzer
 from app.security.paths import PathGuard
+from app.video.editing import apply_reference_pacing
 from app.video.editor import VideoEditor
 from app.video.ffmpeg import FFmpegEngine
+from app.video.kinetic import write_ass
 from app.video.profiles import get_profile
 from app.video.scenes import SceneRenderer, find_font
 from app.video.subtitles import build_cues, write_srt
@@ -74,6 +77,7 @@ class FactoryOptions:
     burn_captions: bool = True
     generate_images: bool = False
     image_model: str = ""
+    reference: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -88,6 +92,7 @@ class FactoryOptions:
             "burn_captions": self.burn_captions,
             "generate_images": self.generate_images,
             "image_model": self.image_model,
+            "reference": self.reference,
         }
 
     @classmethod
@@ -104,6 +109,7 @@ class FactoryOptions:
             burn_captions=bool(data.get("burn_captions", True)),
             generate_images=bool(data.get("generate_images", False)),
             image_model=str(data.get("image_model") or ""),
+            reference=str(data.get("reference") or ""),
         )
 
 
@@ -113,6 +119,8 @@ class _Context:
     options: FactoryOptions
     task_dir: Path
     duration_s: float
+    reference_profile: dict[str, Any] | None = None
+    reference_path: Path | None = None
     limitations: list[str] = field(default_factory=list)
     outputs: dict[int, dict[str, Any]] = field(default_factory=dict)
     scenes: list[dict[str, Any]] = field(default_factory=list)
@@ -332,6 +340,8 @@ class FactoryPipeline:
             duration_s=float(duration),
             limitations=list(stored_plan.get("limitations") or []),
         )
+        if options.reference:
+            self._load_reference(ctx)
         completed = self.store.completed_step_indices(task_id)
         log = task_logger("factory", task_id)
         log.info("factory started: %s (resume_from=%s)", task.command, min(completed) if completed else 1)
@@ -382,6 +392,33 @@ class FactoryPipeline:
                 return self._pause_for_approval(ctx)
 
         return self._finalise(ctx)
+
+    def _load_reference(self, ctx: _Context) -> None:
+        profile_path = ctx.task_dir / "reference_profile.json"
+        try:
+            if profile_path.is_file():
+                ctx.reference_profile = json.loads(profile_path.read_text(encoding="utf-8"))
+                ctx.reference_path = profile_path
+                return
+            analyzer = ReferenceAnalyzer(
+                guard=self.guard,
+                download_dir=self.settings.reference_dir,
+                timeout_s=self.settings.reference_timeout_s,
+                scene_threshold=self.settings.reference_scene_threshold,
+                caption_threshold=self.settings.reference_caption_threshold,
+            )
+            ctx.reference_profile = analyzer.analyze(ctx.options.reference, profile_path)
+            ctx.reference_path = profile_path
+            self._add_limitation(
+                ctx,
+                f"Reference profile applied: {profile_path.name} "
+                f"({ctx.reference_profile.get('source', {}).get('duration_s', '?')}s analyzed).",
+            )
+        except Exception as exc:
+            self._add_limitation(
+                ctx,
+                f"Reference analysis failed; continuing without reference pacing: {exc}",
+            )
 
     def _dispatch(self, ctx: _Context, index: int) -> dict[str, Any]:
         handlers: dict[int, Callable[[_Context], dict[str, Any]]] = {
@@ -562,6 +599,16 @@ class FactoryPipeline:
             raise MahiError("The storyboard produced no usable scenes.")
         if split_note:
             self._add_limitation(ctx, split_note)
+        if ctx.reference_profile:
+            recommendation = ctx.reference_profile.get("recommendations") or {}
+            scenes, reference_note = apply_reference_pacing(
+                scenes,
+                ctx.duration_s,
+                ctx.options.max_scenes or self.settings.factory_max_scenes,
+                float(recommendation.get("target_shot_s") or 0) or None,
+            )
+            if reference_note:
+                self._add_limitation(ctx, reference_note)
         return {"scenes": scenes}
 
     def _step_asset_plan(self, ctx: _Context) -> dict[str, Any]:
@@ -736,11 +783,23 @@ class FactoryPipeline:
         scene_duration = sum(float(scene.get("duration_seconds") or 0) for scene in ctx.scenes)
         duration = ctx.voiceover_duration or scene_duration or ctx.duration_s
 
+        recommendation = (ctx.reference_profile or {}).get("recommendations") or {}
+        caption_mode = str(recommendation.get("caption_mode") or "kinetic")
+
         def executor(_payload: dict[str, Any]) -> dict[str, Any]:
             cues = build_cues(narration, duration)
             srt_path = write_srt(cues, self.guard.unique_path(ctx.task_dir / "captions.srt"))
+            ass_path = write_ass(
+                cues,
+                self.guard.unique_path(ctx.task_dir / "captions.ass"),
+                get_profile(ctx.options.profile),
+                font_file=find_font(self.settings.font_file),
+                mode=caption_mode,
+            )
             return {
                 "srt_path": str(srt_path),
+                "ass_path": str(ass_path),
+                "caption_mode": caption_mode,
                 "cues": [cue.as_dict() for cue in cues],
                 "transcription_performed": False,
                 "platform_caption": _truncate(narration, 150),
@@ -768,9 +827,18 @@ class FactoryPipeline:
         renderer = SceneRenderer(engine, font_file=self.settings.font_file)
         scene_dir = ctx.task_dir / "scenes"
         scene_dir.mkdir(parents=True, exist_ok=True)
-        for stale in [*scene_dir.glob("scene-*.mp4"), ctx.task_dir / "reel-silent.mp4",
-                      ctx.task_dir / "reel-voiced.mp4", ctx.task_dir / "draft.mp4"]:
+        for stale in [
+            *scene_dir.glob("scene-*.mp4"),
+            ctx.task_dir / "reel-silent.mp4",
+            ctx.task_dir / "reel-voiced.mp4",
+            ctx.task_dir / "draft.mp4",
+            ctx.task_dir / "final.mp4",
+        ]:
             stale.unlink(missing_ok=True)
+        recommendation = (ctx.reference_profile or {}).get("recommendations") or {}
+        transition = str(recommendation.get("transition") or "fade")
+        transition_duration = float(recommendation.get("transition_duration_s") or 0.32)
+        progress_bar = bool(recommendation.get("progress_bar", True))
         scene_total = sum(float(scene.get("duration_seconds") or 0) for scene in ctx.scenes)
         if ctx.voiceover_path is not None and ctx.voiceover_duration > scene_total + 0.25 and scene_total > 0:
             factor = ctx.voiceover_duration / scene_total
@@ -779,6 +847,7 @@ class FactoryPipeline:
                     float(scene.get("duration_seconds") or 0) * factor, 3
                 )
         by_index = {asset.scene_index: asset for asset in ctx.assets}
+        first_scene_index = int(ctx.scenes[0]["index"]) if ctx.scenes else 0
         scene_files: list[Path] = []
         scene_info: list[dict[str, Any]] = []
         font_missing = False
@@ -798,14 +867,26 @@ class FactoryPipeline:
                     fallback_text=str(scene.get("on_screen_text") or scene.get("visual") or ""),
                 )
             output = scene_dir / f"scene-{index:02d}.mp4"
-            info = renderer.render(asset, scene, output, profile)
+            info = renderer.render(
+                asset,
+                scene,
+                output,
+                profile,
+                text_overlay=not ctx.options.burn_captions or index == first_scene_index,
+            )
             if not info["font_used"] and str(scene.get("on_screen_text") or "").strip():
                 font_missing = True
             scene_files.append(output)
             scene_info.append(info)
 
         silent = ctx.task_dir / "reel-silent.mp4"
-        renderer.concat(scene_files, silent, profile)
+        renderer.concat(
+            scene_files,
+            silent,
+            profile,
+            transition=transition,
+            transition_duration=transition_duration,
+        )
         base = silent
         if ctx.voiceover_path is not None:
             voiced = ctx.task_dir / "reel-voiced.mp4"
@@ -814,11 +895,19 @@ class FactoryPipeline:
 
         captions = ctx.captions or {}
         srt_path = captions.get("srt_path")
-        if ctx.options.burn_captions and srt_path:
+        ass_path = captions.get("ass_path")
+        if ctx.options.burn_captions and (ass_path or srt_path):
             draft = ctx.task_dir / "draft.mp4"
-            VideoEditor(engine).burn_subtitles(base, Path(str(srt_path)), draft)
+            VideoEditor(engine).burn_subtitles(
+                base, Path(str(ass_path or srt_path)), draft
+            )
         else:
             draft = base
+
+        if progress_bar:
+            final = ctx.task_dir / "final.mp4"
+            renderer.add_progress_bar(draft, final, profile)
+            draft = final
 
         validation = engine.validate(
             draft,
@@ -836,8 +925,13 @@ class FactoryPipeline:
             "scene_files": [str(path) for path in scene_files],
             "scene_info": scene_info,
             "voiceover_used": ctx.voiceover_path is not None,
-            "captions_burned": bool(ctx.options.burn_captions and srt_path),
+            "captions_burned": bool(ctx.options.burn_captions and (ass_path or srt_path)),
+            "caption_mode": captions.get("caption_mode") or "kinetic",
+            "transition": transition,
+            "transition_duration_s": transition_duration,
+            "progress_bar": progress_bar,
             "font_used": not font_missing,
+            "reference_profile": str(ctx.reference_path) if ctx.reference_path else None,
         }
 
     def _step_seo(self, ctx: _Context) -> dict[str, Any]:
@@ -1001,6 +1095,12 @@ class FactoryPipeline:
                     "scenes": len(ctx.scenes),
                     "voiceover": ctx.voiceover_path is not None,
                     "assets": [asset.as_dict() for asset in ctx.assets],
+                    "editing": {
+                        "caption_mode": (ctx.video or {}).get("caption_mode"),
+                        "transition": (ctx.video or {}).get("transition"),
+                        "progress_bar": (ctx.video or {}).get("progress_bar"),
+                    },
+                    "reference_profile": str(ctx.reference_path) if ctx.reference_path else None,
                 }
             },
         )
@@ -1019,6 +1119,10 @@ class FactoryPipeline:
             artifacts["video_validation"] = ctx.video.get("validation")
         if ctx.captions and ctx.captions.get("srt_path"):
             artifacts["subtitles"] = ctx.captions["srt_path"]
+        if ctx.captions and ctx.captions.get("ass_path"):
+            artifacts["kinetic_captions"] = ctx.captions["ass_path"]
+        if ctx.reference_path and ctx.reference_path.is_file():
+            artifacts["reference_profile"] = str(ctx.reference_path)
         if ctx.attribution and ctx.attribution.is_file():
             artifacts["attribution"] = str(ctx.attribution)
         package = ctx.outputs.get(12) or {}
@@ -1028,18 +1132,35 @@ class FactoryPipeline:
         limitations = list(ctx.limitations)
         if status != "completed":
             limitations.append("Content has not been approved or published.")
+        video = ctx.video or {}
+        cards = sum(1 for asset in ctx.assets if asset.kind == "card")
+        production_ready = bool(
+            video.get("output_path")
+            and ctx.voiceover_path is not None
+            and cards == 0
+            and (ctx.quality or {}).get("passed")
+        )
         return {
             "workflow": "factory",
             "status": status,
             "story": ctx.options.story or ctx.task.command,
-            "duration_seconds": (ctx.video or {}).get("validation", {}).get("duration_seconds"),
+            "duration_seconds": video.get("validation", {}).get("duration_seconds"),
             "scene_count": len(ctx.scenes),
             "voiceover": ctx.voiceover_path is not None,
-            "captions_burned": bool((ctx.video or {}).get("captions_burned")),
+            "captions_burned": bool(video.get("captions_burned")),
             "assets": [asset.as_dict() for asset in ctx.assets],
             "artifacts": artifacts,
             "seo": ctx.seo or {},
             "quality": ctx.quality or {},
+            "editing": {
+                "caption_mode": video.get("caption_mode"),
+                "transition": video.get("transition"),
+                "transition_duration_s": video.get("transition_duration_s"),
+                "progress_bar": video.get("progress_bar"),
+                "reference_profile": video.get("reference_profile"),
+                "fallback_cards": cards,
+            },
+            "production_ready": production_ready,
             "limitations": limitations,
         }
 
@@ -1053,6 +1174,7 @@ class FactoryPipeline:
             f"- Target duration: {ctx.duration_s:.0f}s",
             f"- Scenes: {len(ctx.scenes)}",
             f"- Voiceover: {'yes' if ctx.voiceover_path else 'no'}",
+            f"- Reference profile: {ctx.reference_path.name if ctx.reference_path else 'none'}",
             f"- Model: {self.runner.llm.model}",
         ]
         if error:

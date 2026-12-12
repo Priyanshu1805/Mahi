@@ -22,24 +22,25 @@ not actually happen.
 | Task memory | Working | SQLite: tasks, steps, agent runs, approvals, notes, audit events |
 | 20 agent roles | Working | Version-controlled definitions, JSON Schema contracts, sample IO tests |
 | Sequential content workflow | Working | 12 steps, persisted handoffs, resume after approval |
-| Story-to-reel factory | Working | `mahi factory "story"`: script, up to 20 scenes, assets, captions, render, approval |
+| Story-to-reel factory | Working | `mahi factory "story"`: script, up to 20 scenes, assets, kinetic captions, transitions, progress bar, approval |
+| Reference reel analysis | Working | `mahi reference analyze ref.mp4` or a URL; MP4 + JSON style profile (shots, pacing, hook, captions, motion, colors, transitions) |
 | Stock assets (optional) | Working with free keys | Pexels, Pixabay, Unsplash; local library first, text cards as fallback |
 | Local asset library | Working | Drop images/clips in `assets\library`; matched by filename keywords |
 | Piper voiceover | Working when installed | Optional; otherwise the reel is silent with burned captions |
 | Web dashboard | Working | `mahi dashboard`; local browser UI with a working **+ New Reel** button |
 | FFmpeg editing | Working | probe, trim, vertical/square/landscape, merge, audio replace, subtitle burn-in |
 | Output validation | Working | ffprobe checks size, duration, streams, dimensions |
-| Captions | Working | SRT/VTT generated from the approved script |
+| Captions | Working | SRT plus ASS kinetic captions generated from the approved script |
 | Quality report | Working | Technical checks plus factual and rights flags |
 | Export package | Working | Manual-upload package, approval required, `published: false` |
 | Local scheduler | Working | Interval or daily jobs, only while the PC is on |
 | Metrics analysis | Working | Summarises numbers you supply; never invents metrics |
-| Voice assistant | Working with optional local tools | Wake words “Hey MAHI”, “MAHI”, “FRIDAY”; Vosk + whisper.cpp fallback; continuous listening needs `sounddevice` |
+| Voice assistant | Working with optional local tools | Wake words “Hey MAHI”, “MAHI”, “FRIDAY”; Vosk + whisper.cpp fallback; always-on runtime with Windows startup |
 | Hindi + English voice | Working when Piper models exist | Script-based language selection; separate `en`/`hi` Piper models |
 | Local AI images | Optional | ComfyUI or diffusers FLUX/SDXL for scenes with no stock asset |
 | Windows automation | Working, allow-listed | Open apps, run allow-listed commands, copy/move/delete with explicit confirmation |
 | Browser automation | Optional | Playwright; HTTPS/HTTP only, local screenshots |
-| Social publishing | Optional webhook | Direct platform upload is not built; send approved packages to your own n8n/Make/bot webhook |
+| Social publishing | Working with credentials | Direct YouTube resumable upload and Instagram Reels Graph API, plus the existing webhook; approval is always required |
 | Live web research | Not implemented | Uses your source notes; ungrounded notes are discarded |
 | Icons8 / YouTube Search APIs | Not implemented | They need keys, quotas, or paid access; Pexels, Pixabay, Unsplash, and the local library are the supported free paths |
 | Coqui TTS / openWakeWord | Not implemented | Piper TTS and a transcript-based wake-word gate are used instead |
@@ -171,7 +172,13 @@ If there is no clip and the request asks for a reel/video, MAHI routes it to the
 | `mahi memory remember "..."` / `recall "..."` / `list` / `forget ID` | Long-term memory |
 | `mahi system status` / `open-app` / `run` / `file` | Allow-listed Windows automation |
 | `mahi browser status` / `screenshot URL --out F` | Optional Playwright browser control |
+| `mahi reference analyze <FILE|URL>` | Analyze a reference reel into `reference_profile.json` |
+| `mahi factory "..." --reference ref.mp4` | Use measured pacing, captions, transitions, and progress-bar style |
+| `mahi voice runtime [--status] [--install-startup]` | Always-on wake-word runtime; register Windows startup |
 | `mahi publish <ID> --yes` | Send an approved package to the configured webhook |
+| `mahi publish youtube <ID> --authorize` | Local OAuth for YouTube, then upload with `mahi publish youtube <ID> --yes` |
+| `mahi publish instagram <ID> --public-url https://...` | Publish an approved Reel through the Instagram Graph API |
+| `mahi publish status` | Show YouTube/Instagram configuration and token state |
 | `mahi gpu status` / `profile` | NVIDIA detection, NVENC, RTX 3050 profile |
 | `mahi assets status` | Provider keys, local library, cache |
 | `mahi assets search "query" [--kind video|image] [--local-only]` | Search assets without downloading |
@@ -320,10 +327,36 @@ The shipped workflow is a normal SDXL ComfyUI API graph with `{{prompt}}`, `{{mo
 exact checkpoint filename shown in ComfyUI. If the backend is down, the factory keeps its
 text card and records the failure in the report.
 
-### Publishing webhook
+### Publishing
 
-MAHI does not log in to Instagram, YouTube, or TikTok. If you already run a local
-automation (n8n, Make, a custom bot), point MAHI at its webhook:
+MAHI supports three paths. All of them require an approved task. YouTube and Instagram
+use your own OAuth app credentials; tokens stay in `data/oauth/` and are never uploaded.
+
+#### YouTube
+
+```powershell
+mahi publish youtube --authorize
+mahi publish youtube <TASK_ID> --yes
+```
+
+Create a Google Cloud OAuth **Desktop app** and set `[publishing.youtube]` in
+`config/config.toml`, or use `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET`. The default
+privacy is `private`; change `youtube.privacy` or pass `--privacy unlisted`.
+
+#### Instagram Reels
+
+```powershell
+mahi publish instagram --authorize
+mahi publish instagram <TASK_ID> --public-url https://example.com/final.mp4 --yes
+```
+
+Instagram requires a **public HTTPS URL** for the MP4. Set
+`publishing.public_base_url`, or pass `--public-url`. Use a Meta app with
+`instagram_content_publish` and an Instagram Business/Creator account linked to a Page.
+
+#### Webhook
+
+If you already run a local automation (n8n, Make, a custom bot), point MAHI at its webhook:
 
 ```toml
 [publishing]

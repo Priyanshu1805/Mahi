@@ -60,6 +60,10 @@ vosk_model_en = ""
 vosk_model_hi = ""
 whisper_bin = ""
 whisper_model = ""
+# Always-on wake-word runtime. Install startup with:
+#   mahi voice runtime --install-startup
+runtime_enabled = true
+runtime_startup = false
 
 [voice.models]
 # en = "models/piper/en_US-lessac-medium.onnx"
@@ -93,6 +97,30 @@ enabled = false
 webhook_url = ""
 token = ""
 timeout_seconds = 300
+# Instagram needs a public HTTPS URL for the finished MP4.
+public_base_url = ""
+oauth_token_dir = "data/oauth"
+
+[publishing.youtube]
+# Create an OAuth desktop client in Google Cloud Console, then run:
+#   mahi publish youtube --authorize
+client_id = ""
+client_secret = ""
+redirect_uri = "http://127.0.0.1:8766/oauth2callback"
+privacy = "private"
+
+[publishing.instagram]
+# Create a Meta app with Instagram Graph API, then run:
+#   mahi publish instagram --authorize
+app_id = ""
+app_secret = ""
+redirect_uri = "http://127.0.0.1:8767/oauth2callback"
+
+[reference]
+dir = "data/reference"
+timeout_seconds = 600
+scene_threshold = 0.22
+caption_threshold = 0.08
 
 [system]
 gpu_profile = "rtx3050"

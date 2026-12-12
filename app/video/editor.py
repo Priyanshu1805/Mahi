@@ -226,8 +226,15 @@ class VideoEditor:
             raise VideoError(f"Subtitle file not found: {subtitles}")
         if not self.engine.probe(video).has_video:
             raise VideoError(f"'{video.name}' has no video stream.")
-        subtitle_filter = f"subtitles='{escape_filter_path(subtitles)}'"
-        if DEVANAGARI.search(subtitles.read_text(encoding="utf-8", errors="ignore")):
+        is_ass = subtitles.suffix.lower() == ".ass"
+        subtitle_filter = (
+            f"ass='{escape_filter_path(subtitles)}'"
+            if is_ass
+            else f"subtitles='{escape_filter_path(subtitles)}'"
+        )
+        if not is_ass and DEVANAGARI.search(
+            subtitles.read_text(encoding="utf-8", errors="ignore")
+        ):
             subtitle_filter += ":force_style='FontName=Nirmala UI,FontSize=20'"
         argv = [
             self.engine.tools.ffmpeg,

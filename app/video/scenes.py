@@ -57,17 +57,25 @@ class SceneRenderer:
         scene: dict[str, Any],
         output: Path,
         profile: VideoProfile,
+        *,
+        text_overlay: bool = True,
     ) -> dict[str, Any]:
         duration = max(0.6, float(scene.get("duration_seconds") or 2))
         index = int(scene.get("index") or asset.scene_index)
-        text = str(scene.get("on_screen_text") or "").strip()
+        text = str(scene.get("on_screen_text") or "").strip() if text_overlay else ""
         if asset.kind == "video" and asset.path:
             result = self._video(asset.path, output, duration, profile, index, text)
         elif asset.kind == "image" and asset.path:
             result = self._image(asset.path, output, duration, profile, index, text)
         else:
-            text = asset.fallback_text or text
-            result = self._card(output, duration, profile, index, text)
+            fallback = asset.fallback_text or str(scene.get("on_screen_text") or "")
+            result = self._motion_card(
+                output,
+                duration,
+                profile,
+                index,
+                fallback if text_overlay else "",
+            )
         return {
             "scene_index": index,
             "kind": asset.kind,
@@ -203,7 +211,7 @@ class SceneRenderer:
             min_duration=duration * 0.8,
         )
 
-    def _card(
+    def _motion_card(
         self,
         output: Path,
         duration: float,
@@ -211,10 +219,28 @@ class SceneRenderer:
         index: int,
         text: str,
     ) -> Any:
+        """Animated gradient/typography fallback instead of a static text slide."""
         if output.exists():
             raise VideoError(f"Refusing to overwrite existing file: {output.name}")
         color = CARD_COLORS[(index - 1) % len(CARD_COLORS)]
-        vf = f"{self._text_filter(text, output.parent, index)},format=yuv420p"
+        accent = "0x5EEAD4" if index % 2 else "0x38BDF8"
+        filters = [
+            f"drawbox=x=0:y=0:w=iw:h=ih:color={color}@0.20:t=fill",
+            f"drawbox=x=48:y=ih*0.17:w=iw-96:h=4:color={accent}@0.9:t=fill",
+            f"drawbox=x=48:y=ih*0.83:w=iw-96:h=2:color={accent}@0.55:t=fill",
+        ]
+        font = self._font_for(text) if text else None
+        if text and font is not None:
+            text_file = output.parent / f"scene-{index:02d}-motion-text.txt"
+            text_file.write_text(textwrap.fill(" ".join(text.split()), width=22), encoding="utf-8")
+            filters.append(
+                f"drawtext=fontfile='{escape_filter_path(font)}':"
+                f"textfile='{escape_filter_path(text_file)}':expansion=none:"
+                "fontcolor=white:fontsize=58:line_spacing=14:"
+                "x=(w-text_w)/2:y=(h-text_h)/2:"
+                "alpha='min(1,t/0.45)'"
+            )
+        filters.append("format=yuv420p")
         argv = [
             self.engine.tools.ffmpeg,
             "-hide_banner",
@@ -223,9 +249,13 @@ class SceneRenderer:
             "-f",
             "lavfi",
             "-i",
-            f"color=c={color}:s={profile.width}x{profile.height}:d={duration:.3f}:r={self.fps}",
+            (
+                f"gradients=s={profile.width}x{profile.height}:"
+                f"c0=0x0B1020:c1=0x172554:x0=0:y0=0:"
+                f"x1={profile.width}:y1={profile.height}:d={duration:.3f}:r={self.fps}"
+            ),
             "-vf",
-            vf.lstrip(","),
+            ",".join(filters),
             "-an",
             "-t",
             f"{duration:.3f}",
@@ -235,7 +265,7 @@ class SceneRenderer:
         return self.engine._render(
             argv,
             output,
-            operations=("scene:card",),
+            operations=("scene:motion_graphic",),
             label=f"scene-{index:02d}",
             profile=profile,
             expect_audio=False,
@@ -248,9 +278,16 @@ class SceneRenderer:
         scene_paths: Sequence[Path],
         output: Path,
         profile: VideoProfile,
+        *,
+        transition: str = "cut",
+        transition_duration: float = 0.32,
     ) -> Any:
         if not scene_paths:
             raise VideoError("No scenes were rendered.")
+        if transition != "cut" and len(scene_paths) > 1:
+            return self._concat_xfade(
+                scene_paths, output, profile, transition, transition_duration
+            )
         first = scene_paths[0]
         self.engine._guard_output(first, output)
         list_file = output.with_name(output.stem + "-concat.txt")
@@ -288,6 +325,115 @@ class SceneRenderer:
             )
         finally:
             list_file.unlink(missing_ok=True)
+
+    def _concat_xfade(
+        self,
+        scene_paths: Sequence[Path],
+        output: Path,
+        profile: VideoProfile,
+        transition: str,
+        transition_duration: float,
+    ) -> Any:
+        first = scene_paths[0]
+        self.engine._guard_output(first, output)
+        supported = {"fade", "dissolve", "slideleft", "wipeleft", "smoothleft"}
+        name = transition if transition in supported else "fade"
+        duration = max(0.08, min(1.0, float(transition_duration)))
+        durations = [self.engine.probe(path).duration_s for path in scene_paths]
+        argv = [self.engine.tools.ffmpeg, "-hide_banner", "-nostdin", "-n"]
+        for path in scene_paths:
+            argv.extend(["-i", str(path)])
+        filters: list[str] = []
+        current = "[0:v]"
+        offset = 0.0
+        for index in range(1, len(scene_paths)):
+            offset += durations[index - 1] - duration
+            target = f"[vx{index}]"
+            filters.append(
+                f"{current}[{index}:v]xfade=transition={name}:"
+                f"duration={duration:.3f}:offset={max(0.0, offset):.3f}{target}"
+            )
+            current = target
+        argv.extend(
+            [
+                "-filter_complex",
+                ";".join(filters),
+                "-map",
+                current,
+                "-an",
+                "-r",
+                str(self.fps),
+                *self.engine._encode_args(),
+                str(output),
+            ]
+        )
+        expected = max(0.5, sum(durations) - duration * (len(scene_paths) - 1))
+        return self.engine._render(
+            argv,
+            output,
+            operations=("scene:xfade_concat",),
+            label="concat-xfade",
+            profile=profile,
+            expect_audio=False,
+            source=first,
+            min_duration=expected * 0.75,
+        )
+
+    def add_progress_bar(
+        self,
+        video: Path,
+        output: Path,
+        profile: VideoProfile,
+        *,
+        color: str = "0x5EEAD4",
+    ) -> Any:
+        self.engine._guard_output(video, output)
+        duration = max(0.5, self.engine.probe(video).duration_s)
+        track_height = max(6, round(profile.height * 0.006))
+        marker_width = max(90, round(profile.width * 0.16))
+        filter_complex = (
+            f"[0:v][1:v]overlay=x=0:y=H-{track_height}:shortest=1[tracked];"
+            f"[tracked][2:v]overlay=x='(W-w)*t/{duration:.3f}':"
+            f"y=H-{track_height}:shortest=1[out]"
+        )
+        argv = [
+            self.engine.tools.ffmpeg,
+            "-hide_banner",
+            "-nostdin",
+            "-n",
+            "-i",
+            str(video),
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=0x334155@0.65:s={profile.width}x{track_height}:d={duration:.3f}:r={self.fps}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c={color}@0.95:s={marker_width}x{track_height}:d={duration:.3f}:r={self.fps}",
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[out]",
+            "-map",
+            "0:a?",
+            "-c:a",
+            "copy",
+            "-r",
+            str(self.fps),
+            *self.engine._encode_args(),
+            str(output),
+        ]
+        return self.engine._render(
+            argv,
+            output,
+            operations=("scene:progress_bar",),
+            label="progress-bar",
+            profile=profile,
+            expect_audio=None,
+            source=video,
+            min_duration=duration * 0.75,
+        )
 
     def add_voiceover(self, video: Path, audio: Path, output: Path) -> Any:
         self.engine._guard_output(video, output)

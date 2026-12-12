@@ -20,6 +20,7 @@ from app.core.logging_setup import setup_logging
 from app.core.orchestrator import Orchestrator
 from app.images.service import build_image_generator
 from app.memory.tasks import TaskStatus
+from app.reference import ReferenceAnalyzer
 from app.scheduler.jobs import Scheduler
 from app.security.shell import confirm
 from app.setup.service import SetupService
@@ -27,6 +28,13 @@ from app.system.hardware import hardware_status
 from app.update.service import UpdateInfo, UpdateResult, UpdateService
 from app.video.profiles import profile_names
 from app.voice.conversation import VoiceConversation
+from app.voice.runtime import (
+    VoiceCommandRouter,
+    VoiceRuntime,
+    install_windows_startup,
+    remove_windows_startup,
+    windows_startup_installed,
+)
 from app.voice.stt import build_stt
 from app.voice.tts import MultiVoiceTTS
 from app.workflows.content_pipeline import STEPS, PipelineOptions, PipelineOutcome
@@ -55,6 +63,7 @@ COMMANDS = {
     "voice",
     "factory",
     "assets",
+    "reference",
     "dashboard",
     "images",
     "system",
@@ -247,6 +256,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     factory.add_argument("--max-scenes", type=int, default=None)
     factory.add_argument(
+        "--reference",
+        default="",
+        help="Reference MP4 path or reel URL used for pacing, captions, and transitions.",
+    )
+    factory.add_argument(
         "--generate-images",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -268,6 +282,16 @@ def build_parser() -> argparse.ArgumentParser:
     assets_search.add_argument("--json", action="store_true")
     assets_list = assets_sub.add_parser("list", help="List files in the local asset library.")
     assets_list.add_argument("--json", action="store_true")
+
+    reference = sub.add_parser("reference", help="Analyze a reference reel and write a style profile.")
+    reference.set_defaults(reference_command=None, json=False)
+    reference_sub = reference.add_subparsers(dest="reference_command")
+    reference_analyze = reference_sub.add_parser(
+        "analyze", help="Analyze an MP4 path or reel URL into reference_profile.json."
+    )
+    reference_analyze.add_argument("source", help="Local MP4 path or reel URL.")
+    reference_analyze.add_argument("--out", default=None, help="Output JSON path.")
+    reference_analyze.add_argument("--json", action="store_true")
 
     setup = sub.add_parser("setup", help="Install dependencies, download local models, and configure MAHI.")
     setup.add_argument("--yes", action="store_true", help="Confirm installs and downloads.")
@@ -468,6 +492,15 @@ def build_parser() -> argparse.ArgumentParser:
     voice_test.add_argument("--allow-no-wake", action="store_true")
     voice_test.add_argument("--keep-audio", action="store_true")
     voice_test.add_argument("--json", action="store_true")
+    voice_runtime = voice_sub.add_parser(
+        "runtime", help="Always-on wake-word runtime; install or remove Windows startup."
+    )
+    voice_runtime.add_argument("--daemon", action="store_true", help="Run without the status banner.")
+    voice_runtime.add_argument("--install-startup", action="store_true")
+    voice_runtime.add_argument("--remove-startup", action="store_true")
+    voice_runtime.add_argument("--status", action="store_true")
+    voice_runtime.add_argument("--no-speak", action="store_true")
+    voice_runtime.add_argument("--json", action="store_true")
 
     images = sub.add_parser("images", help="Local FLUX/SDXL image generation.")
     images.set_defaults(images_command=None, json=False)
@@ -517,10 +550,23 @@ def build_parser() -> argparse.ArgumentParser:
     browser_shot.add_argument("--headed", action="store_true")
     browser_shot.add_argument("--json", action="store_true")
 
-    publish = sub.add_parser("publish", help="Send an approved package to the configured webhook.")
-    publish.add_argument("task_id")
+    publish = sub.add_parser(
+        "publish", help="Publish an approved package through a webhook, YouTube, or Instagram."
+    )
+    publish.add_argument(
+        "target",
+        nargs="?",
+        default="",
+        help="Task id, or provider: youtube, instagram, status.",
+    )
+    publish.add_argument("task_id", nargs="?", default="", help="Task id after a provider.")
     publish.add_argument("--platform", default=None)
     publish.add_argument("--note", default=None)
+    publish.add_argument("--public-url", default="", help="Public video URL for Instagram.")
+    publish.add_argument("--privacy", choices=["private", "unlisted", "public"], default="")
+    publish.add_argument("--authorize", action="store_true", help="Run local OAuth for a provider.")
+    publish.add_argument("--status", action="store_true", help="Show provider configuration/status.")
+    publish.add_argument("--no-browser", action="store_true")
     publish.add_argument("--yes", action="store_true")
     publish.add_argument("--json", action="store_true")
 
@@ -863,6 +909,7 @@ def _show_factory_plan(
     print(f"voice    : {'on' if options.voice else 'off'}", file=stream)
     print(f"assets   : {'local + remote' if options.remote_assets else 'local only'}", file=stream)
     print(f"images   : {'local AI generation' if options.generate_images else 'off'}", file=stream)
+    print(f"reference: {options.reference or 'none'}", file=stream)
     print("steps    :", file=stream)
     for number, name, role in FACTORY_STEPS:
         print(f"  {number:>2}. {name:<16} {role or '-'}", file=stream)
@@ -887,6 +934,7 @@ def _handle_factory(args: argparse.Namespace, orchestrator: Orchestrator) -> int
         max_scenes=args.max_scenes,
         burn_captions=args.burn_captions,
         generate_images=args.generate_images,
+        reference=args.reference,
     )
     FactoryPipeline.validate_options(options)
     if not args.yes:
@@ -898,6 +946,40 @@ def _handle_factory(args: argparse.Namespace, orchestrator: Orchestrator) -> int
         _print_json(outcome.as_dict())
     else:
         _print_task_outcome(outcome)
+    return 0
+
+
+def _handle_reference(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
+    if args.reference_command != "analyze":
+        raise UsageError("Choose a reference command: analyze.")
+    stem = (
+        Path(args.source).stem if "://" not in args.source else "reference"
+    ).replace(" ", "-")
+    output = Path(args.out).expanduser() if args.out else (
+        orchestrator.settings.reference_dir / f"{stem}-profile.json"
+    )
+    analyzer = ReferenceAnalyzer(
+        guard=orchestrator.guard,
+        download_dir=orchestrator.settings.reference_dir,
+        timeout_s=orchestrator.settings.reference_timeout_s,
+        scene_threshold=orchestrator.settings.reference_scene_threshold,
+        caption_threshold=orchestrator.settings.reference_caption_threshold,
+    )
+    profile = analyzer.analyze(args.source, output)
+    if args.json:
+        _print_json(profile)
+    else:
+        pacing = profile["pacing"]
+        hook = profile["hook"]
+        transitions = profile["transitions"]
+        print(f"Reference profile: {output}")
+        print(f"Duration : {profile['source']['duration_s']}s")
+        print(f"Shots    : {pacing['shot_count']} (median {pacing['median_shot_s']}s, {pacing['rhythm']})")
+        print(f"Captions : {profile['caption_timing']['change_count']} changes")
+        print(f"Hook     : {hook['style']} ({hook['confidence']:.2f})")
+        print(f"Cuts     : {transitions['style']} ({transitions['hard_cut_count']} hard)")
+        print(f"Motion   : {profile['camera_motion']['label']}")
+        print(f"Next     : mahi factory \"...\" --reference {args.source}")
     return 0
 
 
@@ -1292,7 +1374,47 @@ def _handle_voice(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
             for row in payload:
                 print(f"wake={row['wake']['word'] if row['wake'] else '-'} command={row['command']!r}")
         return 0
-    raise UsageError("Choose a voice command: status, setup, test, say, transcribe, listen.")
+    if command == "runtime":
+        if args.install_startup:
+            command_text = install_windows_startup()
+            payload = {"installed": True, "command": command_text}
+            if args.json:
+                _print_json(payload)
+            else:
+                print(f"Installed Windows startup: {command_text}")
+            return 0
+        if args.remove_startup:
+            remove_windows_startup()
+            payload = {"installed": windows_startup_installed()}
+            if args.json:
+                _print_json(payload)
+            else:
+                print("Removed Windows startup entry.")
+            return 0
+        router = VoiceCommandRouter(orchestrator, speak=not args.no_speak)
+        runtime = VoiceRuntime(orchestrator, router=router)
+        if args.status:
+            payload = runtime.status()
+            if args.json:
+                _print_json(payload)
+            else:
+                print("MAHI voice runtime")
+                print("=" * 60)
+                print(f"running          : {payload['running']}")
+                print(f"wake words       : {', '.join(payload['wake_words'])}")
+                print(f"listener ready   : {payload['listener'].get('available')}")
+                print(f"startup installed: {payload['startup_installed']}")
+            return 0 if payload["listener"].get("available") else 1
+        if not args.daemon:
+            print("MAHI always-on voice runtime. Say 'Hey MAHI', 'MAHI', or 'FRIDAY'.")
+            print("Press Ctrl+C to stop.")
+        try:
+            runtime.run_forever()
+        except KeyboardInterrupt:
+            runtime.stop()
+            print("\nVoice runtime stopped.")
+        return 0
+    raise UsageError("Choose a voice command: status, setup, test, say, transcribe, listen, runtime.")
 
 
 def _handle_images(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
@@ -1483,8 +1605,55 @@ def _handle_memory(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
 
 
 def _handle_publish(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
-    _confirm(f"Publish task {args.task_id} through the configured webhook?", args.yes)
-    result = orchestrator.publish_task(args.task_id, platform=args.platform, note=args.note)
+    target = str(args.target or "")
+    provider = target if target in {"youtube", "instagram"} else ""
+    task_id = str(args.task_id or "") if provider else target
+    if target == "status" or args.status and not provider:
+        payload = orchestrator.publishing_status()
+        if args.json:
+            _print_json(payload)
+        else:
+            for name in ("youtube", "instagram"):
+                row = payload[name]
+                print(
+                    f"{name:10}: configured={row['configured']} authorized={row['authorized']} "
+                    f"expired={row['expired']}"
+                )
+            print(f"public url: {payload['public_base_url'] or 'not set'}")
+        return 0
+    if provider and args.authorize:
+        def show_url(url: str) -> None:
+            stream = sys.stderr if args.json else sys.stdout
+            print(f"Open this URL to authorize {provider}: {url}", file=stream)
+
+        payload = orchestrator.authorize_publishing(
+            provider, open_browser=not args.no_browser, on_url=show_url
+        )
+        if args.json:
+            _print_json(payload)
+        else:
+            print(f"{provider} authorized.")
+        return 0
+    if provider:
+        if not task_id:
+            raise UsageError(f"Publish needs a task id: mahi publish {provider} TASK_ID")
+        _confirm(f"Publish task {task_id} to {provider}?", args.yes)
+        result = orchestrator.publish_platform(
+            task_id,
+            provider,
+            public_url=args.public_url,
+            privacy=args.privacy,
+            note=args.note or "",
+        )
+        if args.json:
+            _print_json(result)
+        else:
+            print(f"Published {task_id} to {provider}: {result.get('url') or result.get('media_id')}")
+        return 0
+    if not task_id:
+        raise UsageError("Choose what to publish: a task id, youtube, instagram, or status.")
+    _confirm(f"Publish task {task_id} through the configured webhook?", args.yes)
+    result = orchestrator.publish_task(task_id, platform=args.platform, note=args.note)
     if args.json:
         _print_json(result)
     else:
@@ -1618,6 +1787,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "assets":
             return _handle_assets(args, orchestrator)
+
+        if args.command == "reference":
+            return _handle_reference(args, orchestrator)
 
         if args.command == "check-update":
             return _handle_check_update(args, orchestrator)
