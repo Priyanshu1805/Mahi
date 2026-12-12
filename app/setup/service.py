@@ -26,8 +26,8 @@ from app.setup.catalog import (
 from app.setup.config_update import update_voice_config
 from app.setup.downloader import Downloader, DownloadResult, Progress
 from app.voice.listener import SoundDeviceSource
-from app.voice.stt import FasterWhisperSTT, VoskSTT, WhisperCppSTT
-from app.voice.tts import MultiVoiceTTS
+from app.voice.stt import FasterWhisperSTT, VoskSTT, WhisperCppSTT, discover_vosk_model
+from app.voice.tts import MultiVoiceTTS, discover_piper_voices
 
 Runner = Callable[[Sequence[str], int], subprocess.CompletedProcess[str]]
 
@@ -135,7 +135,10 @@ class SetupService:
             )
         )
 
-        vosk = VoskSTT({"en": self.settings.vosk_model_en, "hi": self.settings.vosk_model_hi})
+        vosk = VoskSTT(
+            {"en": self.settings.vosk_model_en, "hi": self.settings.vosk_model_hi},
+            root=self.root,
+        )
         checks.append(
             self._check(
                 "vosk",
@@ -145,7 +148,9 @@ class SetupService:
                 "" if vosk.available else "Run: mahi voice setup --yes",
             )
         )
-        whisper = WhisperCppSTT(self.settings.whisper_bin, self.settings.whisper_model)
+        whisper = WhisperCppSTT(
+            self.settings.whisper_bin, self.settings.whisper_model, root=self.root
+        )
         checks.append(
             self._check(
                 "whisper",
@@ -260,6 +265,7 @@ class SetupService:
         )
         return {
             "platform": "windows" if os.name == "nt" else os.name,
+            "python": sys.executable,
             "root": str(self.root),
             "config": str(self.settings.config_file),
             "voice_ready": voice_ready,
@@ -348,6 +354,29 @@ class SetupService:
                     hint="Check the internet connection and run the same command in a terminal.",
                 )
             steps.append(SetupStep(group, "installed", " ".join(packages)))
+            if group == "voice":
+                probe = self.runner(
+                    [
+                        sys.executable,
+                        "-c",
+                        "import vosk, sounddevice, piper; print('voice imports ok')",
+                    ],
+                    120,
+                )
+                if probe.returncode == 0:
+                    steps.append(
+                        SetupStep("voice-imports", "ok", "vosk, sounddevice, and piper import")
+                    )
+                else:
+                    detail = (probe.stderr or probe.stdout).strip().splitlines()
+                    steps.append(
+                        SetupStep(
+                            "voice-imports",
+                            "warn",
+                            "pip finished but imports failed: "
+                            + (detail[-1][:300] if detail else "unknown error"),
+                        )
+                    )
             if group == "browser":
                 browser_argv = [sys.executable, "-m", "playwright", "install", "chromium"]
                 self._emit("Installing Playwright Chromium...", None)
@@ -480,21 +509,26 @@ class SetupService:
 
     def configure(self) -> dict[str, str]:
         root = self.root
-        vosk_en = root / "models" / "vosk-en"
-        vosk_hi = root / "models" / "vosk-hi"
-        piper_en = root / "models" / "piper" / "en_US-lessac-medium.onnx"
-        piper_hi = root / "models" / "piper" / "hi_IN-pratham-medium.onnx"
+        vosk_en = discover_vosk_model(root, "en")
+        vosk_hi = discover_vosk_model(root, "hi")
+        piper_voices = discover_piper_voices(root)
+        piper_en = piper_voices.get("en") or (
+            root / "models" / "piper" / "en_US-lessac-medium.onnx"
+        )
+        piper_hi = piper_voices.get("hi") or (
+            root / "models" / "piper" / "hi_IN-pratham-medium.onnx"
+        )
         whisper_bin = self.find_whisper_binary()
+        whisper_model = self.find_whisper_model()
         piper_bin = self.find_piper_binary()
+        fallback_piper = piper_en if piper_en.is_file() else piper_hi
         values = {
-            "vosk_en": str(vosk_en) if (vosk_en / "conf").is_dir() else "",
-            "vosk_hi": str(vosk_hi) if (vosk_hi / "conf").is_dir() else "",
+            "vosk_en": str(vosk_en) if vosk_en else "",
+            "vosk_hi": str(vosk_hi) if vosk_hi else "",
             "whisper_bin": str(whisper_bin) if whisper_bin else "",
-            "whisper_model": str(root / "models" / "ggml-base.bin")
-            if (root / "models" / "ggml-base.bin").is_file()
-            else "",
+            "whisper_model": str(whisper_model) if whisper_model else "",
             "piper_bin": str(piper_bin) if piper_bin else "",
-            "piper_model": str(piper_en) if piper_en.is_file() else "",
+            "piper_model": str(fallback_piper) if fallback_piper.is_file() else "",
             "piper_en": str(piper_en) if piper_en.is_file() else "",
             "piper_hi": str(piper_hi) if piper_hi.is_file() else "",
         }
@@ -505,6 +539,16 @@ class SetupService:
         update_voice_config(self.settings.config_file, **values)
         self._emit("Voice configuration updated.", 1.0)
         return values
+
+    def find_whisper_model(self) -> Path | None:
+        models = self.root / "models"
+        if not models.is_dir():
+            return None
+        for name in ("ggml-base.bin", "ggml-base.en.bin", "ggml-small.bin"):
+            candidate = models / name
+            if candidate.is_file():
+                return candidate
+        return next(iter(sorted(models.glob("ggml-*.bin"))), None)
 
     def find_whisper_binary(self) -> Path | None:
         candidates = [self.root / "tools" / "whisper.cpp", Path(sys.executable).parent]

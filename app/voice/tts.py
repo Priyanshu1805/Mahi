@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from app.core.config import Settings
@@ -17,9 +19,21 @@ def detect_tts_language(text: str, default: str = "en") -> str:
     return "hi" if DEVANAGARI.search(str(text or "")) else default
 
 INSTALL_HINT = (
-    "Install Piper (pip install piper-tts) and download a voice .onnx model, then set "
-    "MAHI_PIPER_BIN and MAHI_PIPER_MODEL (or [voice] in config/config.toml)."
+    "Install Piper (python -m pip install piper-tts) and download a voice .onnx model. "
+    "MAHI can run the installed Python module even when piper.exe is not on PATH."
 )
+
+
+def discover_piper_voices(root: str | Path) -> dict[str, Path]:
+    directory = Path(root).expanduser() / "models" / "piper"
+    if not directory.is_dir():
+        return {}
+    voices: dict[str, Path] = {}
+    for model in sorted(directory.glob("*.onnx")):
+        name = model.name.lower()
+        language = "hi" if any(token in name for token in ("hi_", "-hi-", "hindi")) else "en"
+        voices.setdefault(language, model)
+    return voices
 
 
 class PiperTTS:
@@ -31,8 +45,16 @@ class PiperTTS:
         timeout_s: int = 180,
     ) -> None:
         self.binary = self._resolve_binary(binary)
+        self.module = self.binary is None and self._module_available()
         self.model = Path(model).expanduser() if model else None
         self.timeout_s = timeout_s
+
+    @staticmethod
+    def _module_available() -> bool:
+        try:
+            return importlib.util.find_spec("piper") is not None
+        except (ImportError, ValueError):
+            return False
 
     @classmethod
     def from_settings(cls, settings: Settings) -> PiperTTS:
@@ -52,18 +74,28 @@ class PiperTTS:
 
     @property
     def available(self) -> bool:
-        return bool(
-            self.binary
-            and self.binary.is_file()
-            and self.model
-            and self.model.is_file()
-        )
+        runner = bool(self.binary and self.binary.is_file()) or self.module
+        return bool(runner and self.model and self.model.is_file())
+
+    @property
+    def mode(self) -> str:
+        if self.binary and self.binary.is_file():
+            return "binary"
+        if self.module:
+            return "python-module"
+        return ""
+
+    def _command(self) -> list[str]:
+        if self.binary and self.binary.is_file():
+            return [str(self.binary)]
+        return [sys.executable, "-m", "piper"]
 
     def status(self) -> dict[str, object]:
         return {
             "available": self.available,
             "binary": str(self.binary) if self.binary else "",
             "model": str(self.model) if self.model else "",
+            "mode": self.mode,
             "hint": "" if self.available else INSTALL_HINT,
         }
 
@@ -76,7 +108,7 @@ class PiperTTS:
         if output.exists():
             raise TtsError(f"Refusing to overwrite voiceover file: {output.name}")
         argv = [
-            str(self.binary),
+            *self._command(),
             "--model",
             str(self.model),
             "--output_file",
@@ -124,6 +156,7 @@ class MultiVoiceTTS:
         timeout_s: int = 180,
     ) -> None:
         self.binary = PiperTTS._resolve_binary(binary)
+        self.module = self.binary is None and PiperTTS._module_available()
         self.voices = {
             str(language).lower(): Path(model).expanduser()
             for language, model in voices.items()
@@ -135,11 +168,11 @@ class MultiVoiceTTS:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> MultiVoiceTTS:
-        return cls(
-            settings.piper_bin,
-            dict(settings.piper_voices),
-            fallback_model=settings.piper_model,
-        )
+        voices = dict(settings.piper_voices)
+        fallback = settings.piper_model
+        for language, model in discover_piper_voices(settings.root).items():
+            voices.setdefault(language, str(model))
+        return cls(settings.piper_bin, voices, fallback_model=fallback)
 
     def voice_model(self, language: str) -> Path | None:
         if language in self.voices:
@@ -154,9 +187,16 @@ class MultiVoiceTTS:
 
     @property
     def available(self) -> bool:
-        return bool(self.binary and self.binary.is_file() and any(
-            model.is_file() for model in self.voices.values()
-        ))
+        runner = bool(self.binary and self.binary.is_file()) or self.module
+        return bool(runner and any(model.is_file() for model in self.voices.values()))
+
+    @property
+    def mode(self) -> str:
+        if self.binary and self.binary.is_file():
+            return "binary"
+        if self.module:
+            return "python-module"
+        return ""
 
     def languages(self) -> list[str]:
         return sorted(
@@ -167,6 +207,7 @@ class MultiVoiceTTS:
         return {
             "available": self.available,
             "binary": str(self.binary) if self.binary else "",
+            "mode": self.mode,
             "languages": self.languages(),
             "voices": {key: str(value) for key, value in self.voices.items()},
             "hint": "" if self.available else INSTALL_HINT,

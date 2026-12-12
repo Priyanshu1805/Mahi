@@ -18,7 +18,22 @@ from app.voice.wake import WakeMatch, WakeWordDetector
 
 
 def _module_present(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
+    importlib.invalidate_caches()
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _sounddevice_module() -> tuple[Any | None, str]:
+    if not _module_present("sounddevice"):
+        return None, "sounddevice is not installed for this Python interpreter"
+    try:
+        import sounddevice as sd  # optional dependency
+
+        return sd, ""
+    except Exception as exc:  # noqa: BLE001 - PortAudio/DLL failures are reported to the user
+        return None, f"sounddevice import failed: {exc}"
 
 
 def convert_to_wav(
@@ -80,21 +95,13 @@ class SoundDeviceSource:
 
     @property
     def available(self) -> bool:
-        if not _module_present("sounddevice"):
-            return False
-        try:
-            import sounddevice as sd  # optional dependency
-
-            return len(sd.query_devices(kind="input")) > 0
-        except Exception:  # noqa: BLE001 - PortAudio errors are reported in status()
-            return False
+        return bool(self.input_devices())
 
     def input_devices(self) -> list[dict[str, Any]]:
-        if not _module_present("sounddevice"):
+        sd, _error = _sounddevice_module()
+        if sd is None:
             return []
         try:
-            import sounddevice as sd  # optional dependency
-
             rows = []
             for index, device in enumerate(sd.query_devices()):
                 if int(device.get("max_input_channels") or 0) <= 0:
@@ -114,12 +121,16 @@ class SoundDeviceSource:
     def status(self) -> dict[str, Any]:
         devices = self.input_devices()
         module = _module_present("sounddevice")
-        available = bool(module and devices)
-        detail = (
-            f"{len(devices)} input device(s); default={devices[0]['name'] if devices else 'none'}"
-            if available
-            else ("sounddevice installed but no microphone was found" if module else "sounddevice not installed")
-        )
+        _sd, error = _sounddevice_module()
+        available = bool(devices)
+        if available:
+            detail = f"{len(devices)} input device(s); default={devices[0]['name']}"
+        elif not module:
+            detail = "sounddevice not installed for this Python interpreter"
+        elif error:
+            detail = error
+        else:
+            detail = "sounddevice installed but no microphone was found"
         return {
             "backend": "sounddevice",
             "available": available,
@@ -132,27 +143,50 @@ class SoundDeviceSource:
             else (
                 "Connect a microphone, then allow microphone access in Windows Settings > Privacy > Microphone."
                 if module
-                else "pip install sounddevice"
+                else "Install sounddevice into the same Python environment: python -m pip install sounddevice"
             ),
         }
 
+    def _device_index(self, sd: Any, devices: list[dict[str, Any]]) -> int | None:
+        if isinstance(self.device, int):
+            return self.device
+        if isinstance(self.device, str):
+            for row in devices:
+                if self.device.lower() in row["name"].lower():
+                    return int(row["index"])
+            return None
+        try:
+            default_in = int(sd.default.device[0])
+        except (AttributeError, IndexError, TypeError, ValueError):
+            default_in = -1
+        if any(row["index"] == default_in for row in devices):
+            return default_in
+        return int(devices[0]["index"])
+
     def record(self, seconds: float, output: Path) -> Path:
-        if not _module_present("sounddevice"):
+        sd, error = _sounddevice_module()
+        if sd is None:
             raise DependencyError(
-                "Microphone capture is not installed.",
-                hint="pip install sounddevice, then check Windows microphone permissions.",
+                "Microphone capture is not available.",
+                hint=f"{error}. Install it with: python -m pip install sounddevice",
             )
-        if not self.available:
+        devices = self.input_devices()
+        if not devices:
             raise DependencyError(
                 "No microphone input device was found.",
                 hint="Connect a microphone and allow access in Windows Settings > Privacy > Microphone.",
             )
-        import sounddevice as sd  # optional dependency
+        device = self._device_index(sd, devices)
+        if device is None:
+            raise DependencyError(
+                f"No microphone matching {self.device!r} was found.",
+                hint="Use 'mahi voice status --json' to list input devices.",
+            )
 
         frames = max(1, int(self.sample_rate * max(0.2, seconds)))
         try:
             audio = sd.rec(
-                frames, samplerate=self.sample_rate, channels=1, dtype="int16", device=self.device
+                frames, samplerate=self.sample_rate, channels=1, dtype="int16", device=device
             )
             sd.wait()
         except Exception as exc:  # PortAudio raises platform-specific errors

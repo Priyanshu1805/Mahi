@@ -286,3 +286,30 @@ def test_full_setup_dry_run_does_not_write_models(tmp_path: Path) -> None:
     assert report["dry_run"] is True
     assert any(step["status"] == "planned" for step in report["steps"])
     assert not (tmp_path / "models").exists()
+
+
+def test_configure_discovers_custom_vosk_whisper_and_piper_names(tmp_path: Path) -> None:
+    from app.setup.service import SetupService
+
+    (tmp_path / "models" / "vosk-model-small-en-us-0.15" / "conf").mkdir(parents=True)
+    (tmp_path / "models" / "ggml-small.bin").write_bytes(b"model")
+    (tmp_path / "models" / "piper").mkdir(parents=True)
+    (tmp_path / "models" / "piper" / "en_US-amy-medium.onnx").write_bytes(b"voice")
+    (tmp_path / "models" / "piper" / "hi_IN-pratham-medium.onnx").write_bytes(b"voice")
+    settings = replace(
+        Settings.load(),
+        root=tmp_path,
+        config_file=tmp_path / "config.toml",
+        input_dir=tmp_path / "input",
+        output_dir=tmp_path / "output",
+        data_dir=tmp_path / "data",
+        logs_dir=tmp_path / "logs",
+        allowed_roots=(tmp_path,),
+    )
+    settings.ensure_dirs()
+    values = SetupService(settings).configure()
+    assert values["vosk_en"].endswith("vosk-model-small-en-us-0.15")
+    assert values["whisper_model"].endswith("ggml-small.bin")
+    assert values["piper_en"].endswith("en_US-amy-medium.onnx")
+    assert values["piper_hi"].endswith("hi_IN-pratham-medium.onnx")
+    assert values["piper_model"].endswith("en_US-amy-medium.onnx")

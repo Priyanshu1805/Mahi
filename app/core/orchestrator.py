@@ -189,6 +189,13 @@ class Orchestrator:
 
         checks.append(
             Check(
+                "environment",
+                "ok",
+                f"python={sys.executable}; root={self.settings.root}; config={self.settings.config_file}",
+            )
+        )
+        checks.append(
+            Check(
                 "platform",
                 "ok" if sys.platform.startswith("win") else "warn",
                 "Windows" if sys.platform.startswith("win") else sys.platform,
@@ -317,7 +324,8 @@ class Orchestrator:
             )
         )
         vosk = VoskSTT(
-            {"en": self.settings.vosk_model_en, "hi": self.settings.vosk_model_hi}
+            {"en": self.settings.vosk_model_en, "hi": self.settings.vosk_model_hi},
+            root=self.settings.root,
         )
         checks.append(
             Check(
@@ -327,7 +335,9 @@ class Orchestrator:
                 "" if vosk.available else "Run 'mahi voice setup --yes'.",
             )
         )
-        whisper = WhisperCppSTT(self.settings.whisper_bin, self.settings.whisper_model)
+        whisper = WhisperCppSTT(
+            self.settings.whisper_bin, self.settings.whisper_model, root=self.settings.root
+        )
         checks.append(
             Check(
                 "whisper",
@@ -354,7 +364,10 @@ class Orchestrator:
                 str(audio.get("detail") or audio.get("backend") or "not available"),
                 ""
                 if mic_ok
-                else "Connect a microphone, allow Windows microphone access, and run 'mahi voice test'.",
+                else (
+                    f"Install sounddevice into {sys.executable}: "
+                    f"{sys.executable} -m pip install sounddevice; then run 'mahi voice test'."
+                ),
             )
         )
         if self.image_generator is not None:
@@ -421,6 +434,11 @@ class Orchestrator:
         )
 
         voice = {
+            "environment": {
+                "python": sys.executable,
+                "root": str(self.settings.root),
+                "config": str(self.settings.config_file),
+            },
             "stt": self.stt.status(),
             "tts": MultiVoiceTTS.from_settings(self.settings).status(),
             "listener": self.listener.status(),

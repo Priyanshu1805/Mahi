@@ -77,3 +77,45 @@ def test_listen_once_can_keep_audio(tmp_path: Path) -> None:
     listener = ContinuousListener(FakeSource(), FakeSTT(["Hey MAHI make a reel"]), keep_audio=True)
     listener.listen_once(output=output)
     assert output.is_file()
+
+
+class FakeSoundDevice:
+    default = type("Default", (), {"device": [0, 0]})()
+
+    def __init__(self) -> None:
+        self.selected: list[int | None] = []
+
+    def query_devices(self):
+        return [
+            {"name": "Speakers", "max_input_channels": 0, "default_samplerate": 48000},
+            {"name": "USB Microphone", "max_input_channels": 1, "default_samplerate": 16000},
+        ]
+
+    def rec(self, frames, **kwargs):
+        self.selected.append(kwargs.get("device"))
+        return type("Audio", (), {"tobytes": lambda _self: b"\x00\x00" * frames})()
+
+    def wait(self) -> None:
+        return None
+
+
+def test_sounddevice_detection_uses_all_input_devices(monkeypatch) -> None:
+    from app.voice.listener import SoundDeviceSource
+
+    fake = FakeSoundDevice()
+    monkeypatch.setattr("app.voice.listener._sounddevice_module", lambda: (fake, ""))
+    source = SoundDeviceSource()
+    assert source.available is True
+    assert source.status()["input_devices"][0]["name"] == "USB Microphone"
+
+
+def test_sounddevice_falls_back_when_default_input_is_invalid(monkeypatch, tmp_path: Path) -> None:
+    from app.voice.listener import SoundDeviceSource
+
+    fake = FakeSoundDevice()
+    fake.default = type("Default", (), {"device": [-1, -1]})()
+    monkeypatch.setattr("app.voice.listener._sounddevice_module", lambda: (fake, ""))
+    source = SoundDeviceSource()
+    source.record(0.2, tmp_path / "mic.wav")
+    assert fake.selected == [1]
+    assert (tmp_path / "mic.wav").is_file()

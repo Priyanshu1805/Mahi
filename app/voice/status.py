@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from app.core.errors import DependencyError
+from app.voice.stt import discover_vosk_model
+from app.voice.tts import discover_piper_voices
 
 
 @dataclass(frozen=True)
@@ -30,7 +32,20 @@ class ComponentStatus:
 
 
 def _module_present(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
+    importlib.invalidate_caches()
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _resolve(root: Path, value: str) -> Path | None:
+    if not value.strip():
+        return None
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    return path
 
 
 def _voice_config(root: Path) -> dict[str, Any]:
@@ -47,13 +62,15 @@ def _voice_config(root: Path) -> dict[str, Any]:
 
 def whisper_binary(root: Path | None = None) -> str | None:
     configured = os.environ.get("MAHI_WHISPER_BIN", "")
-    if configured and Path(configured).is_file():
-        return configured
+    if configured:
+        path = _resolve(root or Path.cwd(), configured)
+        if path and path.is_file():
+            return str(path)
     if root is not None:
         config = _voice_config(root)
-        candidate = str(config.get("whisper_bin") or "")
-        if candidate and Path(candidate).is_file():
-            return candidate
+        candidate = _resolve(root, str(config.get("whisper_bin") or ""))
+        if candidate and candidate.is_file():
+            return str(candidate)
         tools = root / "tools" / "whisper.cpp"
         if tools.is_dir():
             for name in ("whisper-cli.exe", "whisper-cli", "main.exe"):
@@ -69,45 +86,54 @@ def whisper_binary(root: Path | None = None) -> str | None:
 
 def whisper_model(root: Path) -> Path | None:
     configured = os.environ.get("MAHI_WHISPER_MODEL", "")
-    if configured and Path(configured).is_file():
-        return Path(configured)
-    for candidate in ("ggml-base.en.bin", "ggml-base.bin", "ggml-small.bin"):
-        path = root / "models" / candidate
+    if configured:
+        path = _resolve(root, configured)
+        if path and path.is_file():
+            return path
+    config = _voice_config(root)
+    path = _resolve(root, str(config.get("whisper_model") or ""))
+    if path and path.is_file():
+        return path
+    models = root / "models"
+    for candidate in ("ggml-base.bin", "ggml-base.en.bin", "ggml-small.bin"):
+        path = models / candidate
         if path.is_file():
             return path
-    return None
+    return next(iter(sorted(models.glob("ggml-*.bin"))), None) if models.is_dir() else None
 
 
 def piper_binary(root: Path | None = None) -> str | None:
     configured = os.environ.get("MAHI_PIPER_BIN", "")
-    if configured and Path(configured).is_file():
-        return configured
+    if configured:
+        path = _resolve(root or Path.cwd(), configured)
+        if path and path.is_file():
+            return str(path)
     if root is not None:
-        candidate = str(_voice_config(root).get("piper_bin") or "")
-        if candidate and Path(candidate).is_file():
-            return candidate
+        candidate = _resolve(root, str(_voice_config(root).get("piper_bin") or ""))
+        if candidate and candidate.is_file():
+            return str(candidate)
     return shutil.which("piper") or shutil.which("piper.exe")
 
 
 def piper_model(root: Path) -> Path | None:
     configured = os.environ.get("MAHI_PIPER_MODEL", "")
-    if configured and Path(configured).is_file():
-        return Path(configured)
+    if configured:
+        path = _resolve(root, configured)
+        if path and path.is_file():
+            return path
     voice_config = _voice_config(root)
     models = voice_config.get("models", {})
     if isinstance(models, dict):
         for value in models.values():
-            candidate = Path(str(value))
-            if candidate.is_file():
+            candidate = _resolve(root, str(value))
+            if candidate and candidate.is_file():
                 return candidate
     configured_model = str(voice_config.get("piper_model") or "")
-    candidate = Path(configured_model)
-    if configured_model and candidate.is_file():
+    candidate = _resolve(root, configured_model)
+    if candidate and candidate.is_file():
         return candidate
-    voices = root / "models" / "piper"
-    if voices.is_dir():
-        return next(iter(sorted(voices.glob("*.onnx"))), None)
-    return None
+    discovered = discover_piper_voices(root)
+    return next(iter(discovered.values()), None)
 
 
 def check_voice_stack(root: Path) -> dict[str, object]:
@@ -117,17 +143,23 @@ def check_voice_stack(root: Path) -> dict[str, object]:
     piper_voice = piper_model(root)
     vosk = _module_present("vosk")
     voice_config = _voice_config(root)
-    vosk_model = any(
-        bool(os.environ.get(name)) and Path(os.environ[name]).is_dir()
-        for name in ("MAHI_VOSK_MODEL_EN", "MAHI_VOSK_MODEL_HI")
-    ) or any(
-        bool(voice_config.get(name)) and Path(str(voice_config[name])).is_dir()
-        for name in ("vosk_model_en", "vosk_model_hi")
-    ) or any(
-        (root / "models" / name / "conf").is_dir() for name in ("vosk-en", "vosk-hi")
-    )
+    vosk_models = []
+    for language, env_name, key in (
+        ("en", "MAHI_VOSK_MODEL_EN", "vosk_model_en"),
+        ("hi", "MAHI_VOSK_MODEL_HI", "vosk_model_hi"),
+    ):
+        configured = os.environ.get(env_name) or str(voice_config.get(key) or "")
+        path = _resolve(root, configured)
+        if path and path.is_dir():
+            vosk_models.append(path)
+            continue
+        discovered = discover_vosk_model(root, language)
+        if discovered is not None:
+            vosk_models.append(discovered)
+    vosk_model = bool(vosk_models)
     stt_ready = bool(vosk and vosk_model) or bool(whisper and model)
     microphone = _module_present("sounddevice")
+    piper_ready = bool((piper or _module_present("piper")) and piper_voice)
 
     components = [
         ComponentStatus(
@@ -138,8 +170,9 @@ def check_voice_stack(root: Path) -> dict[str, object]:
         ),
         ComponentStatus(
             "Piper (text-to-speech)",
-            bool(piper and piper_voice),
-            f"binary={piper or 'not found'}, model={piper_voice or 'not found'}",
+            piper_ready,
+            f"binary={piper or ('python -m piper' if _module_present('piper') else 'not found')}, "
+            f"model={piper_voice or 'not found'}",
             "Install Piper and English/Hindi voice models; set MAHI_PIPER_BIN and [voice.models].",
         ),
         ComponentStatus(

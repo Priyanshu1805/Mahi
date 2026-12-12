@@ -235,14 +235,18 @@ with the scene text. It never invents footage.
 
 ### Voiceover and voice input
 
-Piper is optional. Install it and point MAHI at the binary and one or two voice models:
+Piper is optional. Install it into the same Python environment that runs MAHI, then
+download one or two voice models:
 
 ```powershell
 python -m pip install piper-tts
-$env:MAHI_PIPER_BIN = "C:\path\to\piper.exe"
-$env:MAHI_PIPER_MODEL = "C:\path\to\en_US-lessac-medium.onnx"
+mahi voice setup --yes
 mahi voice say "Welcome to MAHI" --out output\hello.wav
 ```
+
+MAHI first looks for `piper.exe` on PATH. If the pip package installed only the Python
+module, MAHI runs `python -m piper` automatically; `MAHI_PIPER_BIN` is not required.
+Use `mahi voice status --json` to see `tts.mode` (`binary` or `python-module`).
 
 For Hindi and English, set both models in `config/config.toml`:
 
@@ -269,6 +273,16 @@ mahi voice test --seconds 6
 local Ollama answer -> Piper WAV. It fails honestly if any stage is missing. The dashboard
 setup page has the same browser microphone test. The only manual step is Windows
 microphone permission.
+
+Run `mahi doctor` and `mahi voice status` with the same command or the same active
+virtual environment. If `python -m app doctor` reports packages missing while `mahi`
+works, `python` and `mahi` are using different interpreters. The doctor now prints
+`python=...`, `root=...`, and `config=...` so the mismatch is visible.
+
+MAHI also discovers downloaded model folders automatically: Vosk under
+`models\vosk-model-*`, whisper.cpp `ggml-*.bin` files, and Piper `.onnx` voices under
+`models\piper`. A stale or partial `config.toml` therefore no longer hides models that
+were downloaded successfully.
 
 Vosk needs an explicit `--language hi` (or `voice.language = "hi"`) for Hindi because
 Vosk models are single-language; whisper.cpp and faster-whisper can auto-detect. MAHI

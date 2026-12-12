@@ -28,7 +28,36 @@ def detect_language(text: str, fallback: str = "en") -> str:
 
 
 def _module_present(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
+    importlib.invalidate_caches()
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def discover_vosk_model(root: str | Path, language: str) -> Path | None:
+    """Find a Vosk model even when setup wrote no config or used a custom folder."""
+    models_dir = Path(root).expanduser() / "models"
+    exact = models_dir / f"vosk-{language}"
+    if (exact / "conf").is_dir():
+        return exact
+    if not models_dir.is_dir():
+        return None
+    tokens = {
+        "en": ("en-us", "en_us", "-en-", "_en_", "english"),
+        "hi": ("hi-in", "hi_in", "-hi-", "_hi_", "hindi"),
+    }.get(language.lower(), ())
+    matches = []
+    for conf in sorted(models_dir.rglob("conf")):
+        if not conf.is_dir():
+            continue
+        model = conf.parent
+        name = model.name.lower()
+        if any(token in name for token in tokens):
+            matches.append(model)
+    if matches:
+        return matches[0]
+    return None
 
 
 def serialized_stt(method: Any) -> Any:
@@ -101,25 +130,52 @@ class WhisperCppSTT(SpeechToText):
         binary: str | Path | None,
         model: str | Path | None,
         *,
+        root: str | Path | None = None,
         timeout_s: int = 300,
     ) -> None:
-        self.binary = self._resolve_binary(binary)
-        self.model = Path(model).expanduser() if model else None
+        self.root = Path(root).expanduser() if root else None
+        self.binary = self._resolve_binary(binary, self.root)
+        self.model = self._resolve_model(model, self.root)
         self.timeout_s = timeout_s
 
     @staticmethod
-    def _resolve_binary(binary: str | Path | None) -> Path | None:
+    def _resolve_binary(binary: str | Path | None, root: Path | None = None) -> Path | None:
         if binary:
             path = Path(binary).expanduser()
+            if not path.is_absolute() and root is not None:
+                path = root / path
             if path.is_file():
                 return path
             found = shutil.which(str(binary))
             if found:
                 return Path(found)
+        if root is not None:
+            tools = root / "tools" / "whisper.cpp"
+            if tools.is_dir():
+                for name in ("whisper-cli.exe", "whisper-cli", "main.exe"):
+                    found = next((p for p in sorted(tools.rglob(name)) if p.is_file()), None)
+                    if found is not None:
+                        return found
         for candidate in ("whisper-cli", "whisper", "main"):
             found = shutil.which(candidate)
             if found:
                 return Path(found)
+        return None
+
+    @staticmethod
+    def _resolve_model(model: str | Path | None, root: Path | None = None) -> Path | None:
+        if model:
+            path = Path(model).expanduser()
+            if not path.is_absolute() and root is not None:
+                path = root / path
+            if path.is_file():
+                return path
+        if root is not None:
+            models = root / "models"
+            for name in ("ggml-base.bin", "ggml-base.en.bin", "ggml-small.bin"):
+                path = models / name
+                if path.is_file():
+                    return path
         return None
 
     @property
@@ -222,13 +278,24 @@ class VoskSTT(SpeechToText):
         self,
         models: dict[str, str | Path],
         *,
+        root: str | Path | None = None,
         sample_rate: int = 16000,
     ) -> None:
-        self.models = {
-            str(language).lower(): Path(path).expanduser()
-            for language, path in models.items()
-            if str(path).strip()
-        }
+        self.root = Path(root).expanduser() if root else None
+        self.models = {}
+        for language, path in models.items():
+            language = str(language).lower()
+            if str(path).strip():
+                candidate = Path(path).expanduser()
+                if not candidate.is_absolute() and self.root is not None:
+                    candidate = self.root / candidate
+                if candidate.is_dir():
+                    self.models[language] = candidate
+                    continue
+            if self.root is not None:
+                discovered = discover_vosk_model(self.root, language)
+                if discovered is not None:
+                    self.models[language] = discovered
         self.sample_rate = sample_rate
         self._cache: dict[str, Any] = {}
 
@@ -382,8 +449,12 @@ class FallbackSTT(SpeechToText):
 
 def build_stt(settings: Settings) -> SpeechToText:
     backend = settings.stt_backend
-    vosk = VoskSTT({"en": settings.vosk_model_en, "hi": settings.vosk_model_hi})
-    whisper = WhisperCppSTT(settings.whisper_bin, settings.whisper_model)
+    vosk = VoskSTT(
+        {"en": settings.vosk_model_en, "hi": settings.vosk_model_hi}, root=settings.root
+    )
+    whisper = WhisperCppSTT(
+        settings.whisper_bin, settings.whisper_model, root=settings.root
+    )
     faster = FasterWhisperSTT()
     if backend == "vosk":
         return vosk if vosk.available else UnavailableSTT(

@@ -121,3 +121,42 @@ def test_multi_voice_missing_language_is_reported(multi_piper, tmp_path: Path) -
     tts = MultiVoiceTTS(binary, {"en": voices["en"]})
     with pytest.raises(TtsError):
         tts.synthesize("मुझे हिंदी चाहिए", tmp_path / "hi.wav")
+
+
+def test_piper_uses_python_module_when_binary_is_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    model = tmp_path / "voice.onnx"
+    model.write_bytes(b"model")
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    monkeypatch.setattr(
+        "app.voice.tts.importlib.util.find_spec",
+        lambda name: object() if name == "piper" else None,
+    )
+    tts = PiperTTS(None, model)
+    assert tts.available is True
+    assert tts.mode == "python-module"
+
+
+def test_piper_module_command_uses_current_interpreter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    model = tmp_path / "voice.onnx"
+    model.write_bytes(b"model")
+    output = tmp_path / "out.wav"
+    captured: list[list[str]] = []
+
+    def fake_run(argv, **_kwargs):
+        captured.append(list(argv))
+        output.write_bytes(b"x" * 100)
+        return type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    monkeypatch.setattr(
+        "app.voice.tts.importlib.util.find_spec",
+        lambda name: object() if name == "piper" else None,
+    )
+    monkeypatch.setattr("app.voice.tts.subprocess.run", fake_run)
+    tts = PiperTTS(None, model)
+    tts.synthesize("hello", output)
+    assert captured[0][:3] == [sys.executable, "-m", "piper"]

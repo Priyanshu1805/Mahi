@@ -91,3 +91,24 @@ def test_build_stt_returns_unavailable_when_nothing_is_installed(settings) -> No
 def test_language_detection() -> None:
     assert detect_language("नमस्ते") == "hi"
     assert detect_language("hello") == "en"
+
+
+def test_vosk_discovers_named_model_folder_without_config(tmp_path: Path) -> None:
+    model = tmp_path / "models" / "vosk-model-small-en-us-0.15"
+    (model / "conf").mkdir(parents=True)
+    stt = VoskSTT({"en": ""}, root=tmp_path)
+    assert stt.model_for("en") == model
+
+
+def test_whisper_discovers_default_model_and_tool(tmp_path: Path) -> None:
+    models = tmp_path / "models"
+    models.mkdir()
+    model = models / "ggml-base.bin"
+    model.write_bytes(b"model")
+    tools = tmp_path / "tools" / "whisper.cpp"
+    tools.mkdir(parents=True)
+    binary = tools / "whisper-cli"
+    binary.write_text("binary", encoding="utf-8")
+    stt = WhisperCppSTT(None, None, root=tmp_path)
+    assert stt.model == model
+    assert stt.binary == binary

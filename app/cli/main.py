@@ -1139,6 +1139,11 @@ def _handle_voice(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
     command = args.voice_command or "status"
     if command == "status":
         payload = {
+            "environment": {
+                "python": sys.executable,
+                "root": str(orchestrator.settings.root),
+                "config": str(orchestrator.settings.config_file),
+            },
             "stt": orchestrator.stt.status(),
             "listener": orchestrator.listener.status(),
             "tts": MultiVoiceTTS.from_settings(orchestrator.settings).status(),
@@ -1149,6 +1154,9 @@ def _handle_voice(args: argparse.Namespace, orchestrator: Orchestrator) -> int:
         else:
             print("MAHI voice")
             print("=" * 60)
+            print(f"python     : {payload['environment']['python']}")
+            print(f"root       : {payload['environment']['root']}")
+            print(f"config     : {payload['environment']['config']}")
             print(f"wake words : {', '.join(payload['wake_words'])}")
             print(f"stt        : {payload['stt'].get('backend')} (available={payload['stt'].get('available')})")
             print(f"listener   : available={payload['listener'].get('available')}")
